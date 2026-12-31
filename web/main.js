@@ -11,6 +11,7 @@ function login() {
     pass.value = '';
     await start();
   },brand(),el('h2','','Sign in'),hint(location.hash === '#pair' ? 'Sign in to connect your AI.' : 'Use the handle on your Crew invite.'),field('Handle',id),field('Password',pass));
+  signin.append(hint('No account yet? Ask your board’s owner for an invitation.'));
   app.replaceChildren(el('main','gate',signin));
 }
 function pairing() {
@@ -28,7 +29,8 @@ function join(token) {
       pass.value = '';
       await start();
     },brand(),el('h2','','Join as ' + result.name),hint('Use 12 to 128 characters. Your handle is @' + result.id + '.'),field('New password',pass)));
-  },brand(),el('h2','','Crew invitation'),hint('Check which seat this invite is for before setting a password.'),button('Sign in instead',() => start()));
+  },brand(),el('h2','','Crew invitation'),hint('Check which seat this invite is for before setting a password.'));
+  check.append(button('Sign in instead',() => start(),null,'secondary'));
   gate.append(check);
   app.replaceChildren(gate);
 }
@@ -40,7 +42,6 @@ function detach() {
     d.close();
     d.remove();
   }
-  document.querySelector('#status').replaceChildren();
 }
 function signOut() {
   detach();
@@ -57,7 +58,7 @@ export async function start(token = null) {
     pairing();
   } catch (e) {
     if (e.status === 401) login();
-    else app.replaceChildren(empty('Couldn’t open Crew',errorText(e),button('Try again',() => start())));
+    else app.replaceChildren(el('main','gate',el('div','',brand(),empty('Couldn’t open Crew',errorText(e),button('Try again',() => start(),null,'primary')))));
   }
 }
 addEventListener('hashchange',() => {

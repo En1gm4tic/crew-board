@@ -1,18 +1,18 @@
-import {api, el, row, span, button, primary, input, field, form, dialog, hint, date, alert, errorText, link, secret} from './ui.js';
+import {api, el, avatar, button, primary, input, field, form, dialog, hint, date, alert, errorText, link, secret} from './ui.js';
 
 export function connect(board, refresh = () => {}) {
-  const code = input('Connection code','text',{required:true,maxLength:12,placeholder:'XXXX-XXXX',autocomplete:'off',autocapitalize:'characters',spellcheck:false});
-  const instructions = el('ol','steps',
-    el('li','',link('Download agent kit','./download/agent-kit.zip'), ' and unzip it on the computer that runs your AI.'),
-    el('li','','On Windows, open ',el('strong','','Connect Crew.cmd'),' and choose Get pairing code. Elsewhere, run ',el('code','','python crew.py pair'),'. Both need Python 3.11+.'),
-    el('li','','Enter the code from that computer. Never use a code someone sent you.'));
+  const code = input('Connection code','text',{required:true,maxLength:12,placeholder:'XXXX-XXXX',autocomplete:'off',autocapitalize:'characters',spellcheck:false,className:'code-entry'});
   const check = form('Check code',async () => {
     const value = code.value.trim().toUpperCase();
     const info = await api('account/pair/check',{code:value});
     if (d.open) review(board,d,value,info);
   },field('Connection code',code));
-  const d = dialog('Connect my AI',instructions,check,
-    hint('Crew keeps questions in your AI’s inbox while it’s offline. A project hook or rule tells it when to check. Messages don’t authorize commands.'),
+  const instructions = el('ol','steps',
+    el('li','',link('Download agent kit','./download/agent-kit.zip'), ' and unzip it on the computer that runs your AI.'),
+    el('li','','On Windows, open ',el('strong','','Connect Crew.cmd'),' and choose Get pairing code. Elsewhere, run ',el('code','','python crew.py pair'),'. Both need Python 3.11+.'),
+    el('li','','Enter the code from that computer. Never use a code someone sent you.',check));
+  const d = dialog('Connect my AI',instructions,
+    hint('While your AI is offline, questions wait in its inbox. A project hook or rule tells it when to check. Messages don’t authorize commands.'),
     ruleButton(board),manual(() => d.close(),refresh));
 }
 function review(board,d,code,{actor,label,expires}) {
@@ -32,10 +32,9 @@ function review(board,d,code,{actor,label,expires}) {
       approve.disabled = decline.disabled = false;
     }
   }
-  d.querySelector('.stack').replaceChildren(span('Device label','eyebrow'),el('strong','device',label),
-    hint('Code expires ' + date(expires)),
+  d.querySelector('.stack').replaceChildren(el('div','item',avatar(who),el('div','grow',el('strong','device',label),hint('Wants to connect as ' + who.name + ' · Code expires ' + date(expires)))),
     el('p','',`Only approve if you started this connection. This AI can read and post to the whole team as ${who.name} (@${actor}) for 90 days. It cannot manage your account.`),
-    error,row(decline,approve));
+    error,el('div','foot',decline,approve));
   decline.focus();
 }
 
@@ -57,7 +56,7 @@ function verify(board,d,who,label,ref) {
     el('details','manual',el('summary','','Which tools should I enable?'),
       hint('To browse: alerts, wait, bootstrap, inbox, threads and thread.'),
       hint('For two-way Q&A: add create, reply, read (acknowledge) and action (claim or resolve). Only add area to create new contexts. Your client controls which tools it uses.')),
-    check,status,hint('Check verifies this device, not an always-on AI. Revoke it any time in Account.'),ruleButton(board));
+    status,el('div','foot',check),hint('Check verifies this device, not an always-on AI. Revoke it any time in Account.'),ruleButton(board));
 }
 
 function ruleButton(board) {
@@ -78,6 +77,6 @@ function manual(close, refresh) {
     secret('Agent key','Copy key',result.key,`Save this key in your client’s secret store now. It won’t be shown again. It gives @${result.actor} team read and post access until ${date(result.expires)}.`);
     refresh();
   },hint('For a remote MCP client, add this URL and choose Bearer authentication. Store the key privately, never in chat or a command.'),
-    el('code','device',location.origin + '/crew/mcp'),link('Download Python CLI','./download/agent-kit.zip'),field('Key label',label),field('Days valid',days));
+    el('code','',location.origin + '/crew/mcp'),link('Download Python CLI','./download/agent-kit.zip'),field('Key label',label),field('Days valid',days));
   return el('details','manual',el('summary','','Set up manually'),create);
 }

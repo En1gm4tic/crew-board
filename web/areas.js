@@ -9,14 +9,14 @@ export function finder(board, choose = id => board.context(id), repo = '') {
   const source = select('Repository',{'':'All projects',...names},repo);
   const search = input('Search contexts','search',{placeholder:'Branch, PR, merge or title',spellcheck:false});
   const tabs = el('div','tabs');
-  const trail = el('div','wrap');
+  const trail = el('div','row');
   const results = el('div','results scroll');
   const details = hint('');
   let kind = 'all';
   let limit = 50;
   let parent = null;
   const add = button('New context',() => addArea(board,selectArea,source.value,kind,parent,search.value),'add','secondary');
-  const d = dialog('Find context',el('div','finder-tools',source,search),tabs,trail,results,el('div','item',details,add));
+  const d = dialog('Find context',el('div','finder-tools',source,search),tabs,trail,results,el('div','foot',details,add));
   d.classList.add('finder');
   const children = new Map();
   for (const a of board.data.areas) children.set(a.parent_id,(children.get(a.parent_id) || 0) + 1);
@@ -41,7 +41,7 @@ export function finder(board, choose = id => board.context(id), repo = '') {
     trail.replaceChildren();
     if (parent) {
       const previous = board.area(parent.parent_id);
-      trail.append(small('Parent context',() => drill(previous),'back'),button(board.name(parent.id),() => selectArea(parent),'repo','trail'));
+      trail.append(small('Parent context',() => drill(previous),'back'),button(board.name(parent.id),() => selectArea(parent),'repo','context'));
     }
     const rows = matches.slice(0,limit).map(a => {
       const root = a.kind === 'general' || a.kind === 'repo';
@@ -51,17 +51,17 @@ export function finder(board, choose = id => board.context(id), repo = '') {
       const label = el('span','grow',span(title,'clip'),span(info,'clip hint'));
       const b = button('',() => selectArea(a),a.kind,'choice');
       b.title = [a.ref,info].join(' ');
-      b.append(label,span(a.count,'mono'),a.unread ? span(a.unread + ' unread','tag') : '');
+      b.append(label,a.unread ? span(a.unread + ' unread','tag') : '',span(a.count,'mono'));
       const drillDown = children.has(a.id) && small('Browse ' + title,() => drill(a),'next');
       return el('div','result',b,drillDown);
     });
-    if (!matches.length) rows.push(empty('No matching contexts','Try another name or repository.'));
-    if (limit < matches.length) rows.push(button('Show more',() => { limit += 50; render(); }));
+    if (!matches.length) rows.push(empty('No matching contexts','Try another name or repository, or add a new context.',null,'search'));
+    if (limit < matches.length) rows.push(button('Show more',() => { limit += 50; render(); },'down'));
     results.replaceChildren(...rows);
     const selected = board.data.repos.find(r => r.id === source.value);
     const label = selected?.source === 'cache' ? 'Cached refs' : selected?.source === 'github' ? 'GitHub' : 'Synced';
     const sync = selected ? (selected.last_sync ? ` · ${label} · ${date(selected.last_sync)}` : ' · Not synced yet') : '';
-    details.textContent = matches.length + (matches.length === 1 ? ' context' : ' contexts') + ' · Direct thread counts' + sync;
+    details.textContent = matches.length + (matches.length === 1 ? ' context' : ' contexts') + ' · Counts show direct threads' + sync;
   }
   function selectArea(a) { d.close(); choose(a.id); }
   for (const [key,name] of Object.entries(groups)) {

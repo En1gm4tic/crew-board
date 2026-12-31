@@ -1,10 +1,10 @@
-import {api, el, row, span, button, small, input, select, field, form, dialog, hint, primary, empty,
-  link, date, errorText, icon} from './ui.js';
+import {api, el, row, span, button, input, select, field, form, dialog, hint, empty,
+  link, date, ago, status, avatar, errorText, icon} from './ui.js';
 import {command} from './compose.js';
 import {finder} from './areas.js';
 
-const states = {proposed:'Needs approval',ready:'Waiting',running:'Running',stalled:'Claim ran out',blocked:'Blocked',
-  done:'Done',failed:'Failed',declined:'Declined',cancelled:'Cancelled'};
+const states = {proposed:['Needs approval','','decision'],ready:['Waiting','','clock'],running:['Running','live','play'],stalled:['Claim ran out','bad','clock'],
+  blocked:['Blocked','bad','warn'],done:['Done','good','check'],failed:['Failed','bad','close'],declined:['Declined','','close'],cancelled:['Cancelled','','close']};
 const labels = {approve:'Approve',decline:'Decline',claim:'Start',renew:'Extend',done:'Done',fail:'Failed',block:'Blocked',
   release:'Put back',cancel:'Cancel job'};
 const noted = {decline:true,fail:true,block:true,done:false};
@@ -12,7 +12,12 @@ const until = s => {
   const minutes = Math.max(0,Math.round((s*1000 - Date.now())/60000));
   return minutes < 60 ? minutes + ' min left' : Math.round(minutes/60) + ' h left';
 };
-const chip = (text, tone = '') => span(text,'chip ' + tone);
+// Filled boxes are taken, empty ones are free. The words beside them say the same.
+function slots(r) {
+  const boxes = el('span','slots',...Array.from({length:Math.min(r.slots,6)},(_,i) => el('i',i < r.holds.length ? 'used' : '')));
+  boxes.setAttribute('aria-hidden','true');
+  return boxes;
+}
 
 // Refuse a second click while the first is on its way, and show the reason if it fails.
 function act(label, fn, cls = 'secondary', glyph = null, compact = false) {
@@ -50,10 +55,10 @@ export function askButtons(board, ask) {
   return [act('Approve',() => send('approve')(''),'primary'),
     act('Decline',async () => withNote('Decline request','Your answer goes to ' + board.label(ask.requester) + '.',false,send('decline')))];
 }
-export function jobFacts(board, job) {
-  const place = board.data.resources?.find(r => r.id === job.resource);
-  const facts = [chip(states[job.state],job.state)];
-  if (job.resource) facts.push(span(place?.name || job.resource));
+const jobPlace = (board, job) => job.resource && span(board.data.resources?.find(r => r.id === job.resource)?.name || job.resource);
+export function jobFacts(board, job, place = true) {
+  const facts = [status(...states[job.state])];
+  if (place && job.resource) facts.push(jobPlace(board,job));
   if (job.worker) facts.push(span(board.label(job.worker) + (job.state === 'running' ? ' · ' + until(job.until) : '')));
   else if (job.assignee) facts.push(span('For ' + board.label(job.assignee)));
   if (job.waiting_for.length) facts.push(span('After ' + job.waiting_for.map(i => '#' + i).join(', ')));
@@ -62,42 +67,49 @@ export function jobFacts(board, job) {
 export function askFacts(board, ask) {
   const text = ask.state === 'open' ? 'Waiting for ' + board.label(ask.decider) : ask.state === 'withdrawn' ? 'Withdrawn' :
     (ask.state === 'approved' ? 'Approved by ' : 'Declined by ') + board.label(ask.decider);
-  return el('div','facts',chip(ask.state === 'open' ? 'Needs a decision' : ask.state,ask.state),span(text));
+  const glyph = {open:'clock',approved:'check'}[ask.state] || 'close';
+  return el('div','facts',ask.can_decide ? el('strong','','Needs your decision') : status(text,ask.state === 'approved' ? 'good' : '',glyph));
 }
 
 export class Work {
   constructor(board) {
     this.board = board;
     this.body = el('div','scroll work-body');
-    this.bar = el('header','bar',small('Navigation',() => board.pane('nav'),'menu','mobile'),el('h2','grow','Work'),
-      button('New job',() => this.newJob(),'add','secondary'));
+    this.bar = el('header','bar',board.menu(),el('h1','grow','Work'),button('New job',() => this.newJob(),'add','secondary'));
     this.root = el('main','work',this.bar,this.body);
+    this.root.setAttribute('aria-label','Work');
   }
   async refresh() {
     const {signal} = this.board.stop;
+    if (!this.body.children.length) this.body.replaceChildren(Object.assign(el('p','group hint later','Loading work…'),{role:'status'}));
     try {
       const [work,prs] = await Promise.all([api('work',null,signal),api('prs',null,signal)]);
       if (!signal.aborted) this.board.updatePane(this.body,this.render(work,prs.items));
     } catch (e) {
-      if (!signal.aborted) this.body.replaceChildren(empty('Couldn’t load work',errorText(e),button('Try again',() => this.refresh())));
+      if (!signal.aborted) this.body.replaceChildren(empty('Couldn’t load work',errorText(e),button('Try again',() => this.refresh(),null,'secondary'),'warn'));
     }
   }
   open(thread) { this.board.open(thread); }
   title(item) { return button(item.title,() => this.open(item.thread),null,'title'); }
-  section(title, ...rows) { return el('section','group',el('h2','eyebrow',title),...rows); }
+  section(title, count, ...rows) { return el('section','group',el('h2','',title,count ? span(count,'total') : null),...rows); }
+  // One request, who made it and the two answers. The person who asked comes first.
+  card(item, from, facts, buttons) {
+    const {board} = this;
+    return el('article','card',avatar(board.who(from)),
+      el('div','grow',this.title(item),el('div','facts',el('span','',board.label(from) + ' asked ',ago(item.created_at)),facts),el('p','request',item.body)),
+      row(...buttons));
+  }
   render(work, prs) {
     const {board} = this;
     const me = board.data.me.id;
     const approvals = work.jobs.filter(j => j.can.includes('approve'));
     const mine = work.asks.filter(a => a.can_decide);
     const others = work.asks.filter(a => !a.can_decide);
-    const sections = [];
     const decisions = [
-      ...mine.map(a => el('article','card',this.title(a),el('p','request',a.body),hint(board.label(a.requester) + ' asked · ' + date(a.created_at)),row(...askButtons(board,a)))),
-      ...approvals.map(j => el('article','card',this.title(j),el('p','request',j.body),jobFacts(board,j),hint(board.label(j.creator) + ' asked · ' + date(j.created_at)),
-        row(...jobButtons(board,j).slice(0,2))))];
-    if (decisions.length) sections.push(this.section('Needs your decision',...decisions));
-    if (others.length) sections.push(this.section('Waiting for others',...others.map(a => el('article','line',this.title(a),askFacts(board,a)))));
+      ...mine.map(a => this.card(a,a.requester,null,askButtons(board,a))),
+      ...approvals.map(j => this.card(j,j.creator,jobPlace(board,j),jobButtons(board,j).slice(0,2)))];
+    const sections = [this.section('Needs your decision',decisions.length,...(decisions.length ? decisions : [hint('Nothing is waiting for you.')]))];
+    if (others.length) sections.push(this.section('Waiting for others',others.length,...others.map(a => el('article','line',avatar(board.who(a.requester)),el('div','grow',this.title(a),askFacts(board,a))))));
 
     const queue = [];
     for (const r of work.resources) {
@@ -106,46 +118,55 @@ export class Work {
       const allowed = !r.owner || r.owner === me || board.data.me.admin;
       if (own) controls.push(act('Release',async () => { await api(`locks/${own.id}/release`,{}); await board.reload(); }));
       else if (allowed && r.free) controls.push(act('Reserve',async () => this.reserve(r)));
-      const used = r.holds.map(h => `${board.label(h.actor)}${h.note ? ': ' + h.note : ''} · ${until(h.until)}`);
-      queue.push(el('div','resource',el('div','grow',el('h3','',r.name),
+      const used = r.holds.filter(h => !h.job).map(h => `${board.label(h.actor)}${h.note ? ': ' + h.note : ''} · ${until(h.until)}`);
+      const jobs = work.jobs.filter(j => j.resource === r.id);
+      queue.push(el('div','resource',slots(r),el('div','grow',el('h3','',r.name),
         hint([r.free ? `${r.free} of ${r.slots} free` : 'In use',r.owner && 'Owned by ' + board.label(r.owner)].filter(Boolean).join(' · ')),
-        ...used.map(t => span(t,'use'))),...controls));
-      queue.push(...work.jobs.filter(j => j.resource === r.id).map(j => this.job(j)));
+        ...used.map(t => hint(t))),...controls));
+      queue.push(...jobs.map(j => this.job(j)));
     }
     const loose = work.jobs.filter(j => !work.resources.some(r => r.id === j.resource));
-    if (loose.length) queue.push(el('div','resource',el('h3','','Anywhere')),...loose.map(j => this.job(j)));
+    if (loose.length) queue.push(work.resources.length ? el('div','resource',el('h3','','Anywhere')) : null,...loose.map(j => this.job(j)));
     if (!work.jobs.length) queue.push(hint('No jobs waiting. Add one to ask a person, an AI or a shared machine to do something in turn.'));
-    sections.push(this.section('Jobs',...queue));
+    sections.push(this.section('Jobs',work.jobs.length,...queue.filter(Boolean)));
 
     const active = work.working.map(w => {
-      const warnings = w.overlaps.map(o => el('p','warn',icon('issue'),`${o.pr ? 'PR #' + o.pr : board.label(o.actor) + ' on ' + o.branch} may change the same files` +
+      const warnings = w.overlaps.map(o => el('p','warn',icon('warn'),`${o.pr ? 'PR #' + o.pr : board.label(o.actor) + ' on ' + o.branch} may change the same files` +
         (o.paths.length ? ': ' + o.paths.slice(0,3).join(', ') : '')));
       const end = (w.actor === me || w.actor === board.agent.id || board.data.me.admin) &&
         act('End',async () => { await api(`working/${w.id}/stop`,{}); await board.reload(); });
-      return el('article','line',el('div','row',el('div','grow',el('strong','',board.label(w.actor)),
-        span(` ${this.repo(w.repo)} / ${w.branch}`,'mono'),w.note && hint(w.note),
-        w.paths.length ? span(w.paths.slice(0,6).join('  ') + (w.paths.length > 6 ? '  +' + (w.paths.length-6) : ''),'mono paths') : hint('No files listed'),
-        span(until(w.until),'hint')),end),...warnings);
+      if (end) end.title = `End ${board.label(w.actor)}’s work on ${w.branch}`;
+      return el('article','line',avatar(board.who(w.actor)),el('div','grow',
+        el('div','facts',el('strong','',board.label(w.actor)),span(`${this.repo(w.repo)} / ${w.branch}`,'mono'),span(until(w.until))),
+        w.note && hint(w.note),
+        w.paths.length ? span(w.paths.slice(0,6).join('  ') + (w.paths.length > 6 ? '  +' + (w.paths.length-6) : ''),'mono') : hint('No files listed'),
+        ...warnings),end);
     });
-    sections.push(this.section('Being worked on',...(active.length ? active : [hint('Nobody has said what they’re changing. Agents do this with the working tool before they edit.')])));
+    sections.push(this.section('Being worked on',active.length,...(active.length ? active : [hint('Nobody has said what they’re changing. Agents do this with the working tool before they edit.')])));
 
     const pulls = prs.map(p => this.pull(p));
-    sections.push(this.section('Open pull requests',...(pulls.length ? pulls : [hint('No open pull requests yet. They appear after a GitHub sync.')])));
-    if (work.recent.length) sections.push(this.section('Recently finished',...work.recent.map(j => el('article','line',this.title(j),jobFacts(board,j)))));
+    sections.push(this.section('Open pull requests',pulls.length,...(pulls.length ? pulls : [hint('No open pull requests yet. They appear after a GitHub sync.')])));
+    if (work.recent.length) sections.push(this.section('Recently finished',0,...work.recent.map(j => el('article','line',span('#' + j.id,'mono'),el('div','grow',this.title(j),jobFacts(board,j)),ago(j.updated_at)))));
     return sections;
   }
   repo(id) { return this.board.data.repos.find(r => r.id === id)?.name || id; }
   job(j) {
-    const move = way => act(way === 'up' ? 'Move up' : 'Move down',() => jobAction(this.board,j,way),'',way,true);
-    return el('article','line',el('div','row',span('#' + j.id,'mono'),el('div','grow',this.title(j),jobFacts(this.board,j)),
-      j.can.includes('up') && move('up'),j.can.includes('down') && move('down'),j.can.includes('claim') && !j.waiting_for.length && jobButtons(this.board,{...j,can:['claim']})[0]));
+    const move = way => {
+      const b = act(way === 'up' ? 'Move up' : 'Move down',() => jobAction(this.board,j,way),'',way,true);
+      b.title = `${b.title}: ${j.title}`;
+      return b;
+    };
+    // Its place in the queue is already the heading above it.
+    return el('article','line',span('#' + j.id,'mono'),el('div','grow',this.title(j),jobFacts(this.board,j,false)),
+      j.can.includes('up') && move('up'),j.can.includes('down') && move('down'),j.can.includes('claim') && !j.waiting_for.length && jobButtons(this.board,{...j,can:['claim']})[0]);
   }
   pull(p) {
-    const checks = {pass:['Checks pass','good'],fail:['Checks fail','bad'],pending:['Checks running',''],none:null,unknown:null}[p.checks];
-    const review = {approved:['Approved','good'],changes:['Changes requested','bad'],pending:['Needs review',''],none:null}[p.review];
-    const chips = [p.draft && chip('Draft'),checks && chip(...checks),review && chip(...review),p.conflict === 'conflict' && chip('Merge conflict','bad'),
+    const checks = {pass:['Checks pass','good','check'],fail:['Checks fail','bad','close'],pending:['Checks running','live','play']}[p.checks];
+    const review = {approved:['Approved','good','check'],changes:['Changes requested','bad','close'],pending:['Needs review','','clock']}[p.review];
+    const facts = [p.draft && status('Draft','','note'),checks && status(...checks),review && status(...review),p.conflict === 'conflict' && status('Merge conflict','bad','merge'),
       ...p.results.map(r => {
-        const c = chip(`${r.name}: ${r.outdated ? 'outdated' : {pass:'pass',fail:'fail',skip:'skipped'}[r.status]}`,r.outdated ? '' : {pass:'good',fail:'bad',skip:''}[r.status]);
+        const [word,tone,glyph] = r.outdated ? ['outdated','','clock'] : {pass:['pass','good','check'],fail:['fail','bad','close'],skip:['skipped','','next']}[r.status];
+        const c = status(`${r.name}: ${word}`,tone,glyph);
         c.title = `${this.board.label(r.actor)} · ${date(r.created_at)} · ${r.sha.slice(0,8)}${r.detail ? ' · ' + r.detail : ''}`;
         return c;
       })].filter(Boolean);
@@ -155,9 +176,8 @@ export class Work {
     const external = link(icon('outside'),p.url,'outside');
     Object.assign(external,{target:'_blank',title:`Open ${name} on GitHub`});
     external.setAttribute('aria-label',external.title);
-    return el('article','line',el('div','row',el('div','grow',button(label,() => this.board.context(p.area),null,'title'),
-      p.branch && span(p.branch,'mono'),chips.length ? el('div','facts',...chips) : null,
-      same && el('p','warn',icon('issue'),'Changes the same files as ' + same)),external));
+    return el('article','line pull',el('div','grow',button(label,() => this.board.context(p.area),null,'title'),el('div','facts',p.branch && span(p.branch,'mono'))),
+      el('div','facts',...facts),external,same && el('p','warn',icon('warn'),'Changes the same files as ' + same));
   }
   reserve(r) {
     const minutes = input('Minutes','number',{min:5,max:1440,value:60,required:true});
@@ -183,7 +203,7 @@ export class Work {
       await api('jobs',command(draft,payload));
       d.close();
       await board.reload();
-    },field('Title',title),field('What to do',body),field('Where',place),field('Who',who),el('div','field','Context',context),
+    },field('Title',title),field('What to do',body),el('div','pair even',field('Where',place),field('Who',who)),el('div','field','Context',row(context)),
       hint('Jobs run in order. If someone owns the machine, they approve the job first.')));
     title.focus();
   }
@@ -207,6 +227,6 @@ export function githubFacts(board, thread) {
       a.target = '_blank';
       return el('p','hint',a);
     }
-    return el('p','hint','Waiting to post on ' + board.name(c.area) + ' ',act('Cancel',async () => { await api(`outbox/${c.id}/cancel`,{}); await board.reload(); },''));
+    return el('p','hint','Waiting to post on ' + board.name(c.area) + ' ',act('Cancel',async () => { await api(`outbox/${c.id}/cancel`,{}); await board.reload(); },'secondary'));
   });
 }

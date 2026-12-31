@@ -22,6 +22,8 @@ export function button(label, fn, glyph, cls = '', compact = false) {
   return b;
 }
 export const small = (label, fn, glyph, cls) => button(label, fn, glyph, cls, true);
+// Never colour alone: every status has a shape and a word.
+export const status = (text, tone, glyph) => el('span', 'status ' + tone, glyph && icon(glyph), text);
 export const brand = (name = 'Crew') => el('div', 'brand', Object.assign(el('img'), {alt:'',src:'./mark.svg'}), span(name, 'clip'));
 export const date = s => new Date(s * 1000).toLocaleString([], {dateStyle:'medium', timeStyle:'short'});
 export function time(s, relative = false) {
@@ -33,12 +35,24 @@ export function time(s, relative = false) {
   const text = relative ? (minutes < 1440 ? short : day) : (d.toDateString() === new Date().toDateString() ? clock : day + ' · ' + clock);
   return Object.assign(el('time', '', text), {dateTime:d.toISOString(), title:date(s)});
 }
+export function ago(s) {
+  const minutes = Math.floor((Date.now()/1000 - s)/60);
+  const text = minutes < 1 ? 'just now' : minutes < 60 ? minutes + ' min ago' : minutes < 1440 ? Math.floor(minutes/60) + ' h ago' : new Date(s*1000).toLocaleDateString([], {month:'short',day:'numeric'});
+  return Object.assign(time(s), {textContent:text});
+}
+// People are round. AIs have a cut corner and a face, so the two differ without colour.
 export function avatar(person) {
   const initials = person.name.replace(/[^A-Z]/g, '');
   const ai = person.kind === 'ai';
   // A stable tint per person, whoever is on the team.
-  const tone = [...person.id].reduce((n, c) => n + c.charCodeAt(0), 0) % 4;
+  const tone = [...person.id].reduce((n, c) => (n*31 + c.charCodeAt(0)) >>> 0, 7) % 4;
   return el('span', 'avatar ' + (ai ? 'bot' : 'tone-' + tone), ai ? icon('ai') : (initials.length > 1 ? initials : person.name.slice(0,2).toUpperCase()));
+}
+// Say whose AI it is, unless its name already does.
+export function aiTag(person, board) {
+  if (person.kind !== 'ai') return null;
+  const owner = board.who(person.owner)?.name;
+  return span(!owner || person.name.startsWith(owner) ? 'AI' : owner + '’s AI', 'tag');
 }
 export function areaName(a, data) {
   if (!a.repo) return 'General';
@@ -98,8 +112,8 @@ export function errorText(e) {
   if (e.retry) return e.message + ' Try again in ' + e.retry + ' seconds.';
   return e instanceof TypeError ? 'Couldn’t reach Crew. Check your connection and try again.' : e.message;
 }
-export function empty(title,detail,action) {
-  return el('div','empty',el('h3','',title),el('p','',detail),action);
+export function empty(title,detail,action,glyph) {
+  return el('div','empty',glyph && icon(glyph),el('h3','',title),detail && el('p','',detail),action);
 }
 
 export const hint = text => el('p','hint',text);
@@ -108,7 +122,9 @@ export function form(label, fn, ...fields) {
   const submit = primary(label);
   submit.type = 'submit';
   const error = alert();
-  const f = el('form','stack',...fields,error,submit);
+  const cancel = fields.filter(x => x?.classList?.contains('cancel'));
+  const foot = el('div','foot',...cancel,submit);
+  const f = el('form','stack',...fields.filter(x => !cancel.includes(x)),error,foot);
   f.method = 'post';
   f.onsubmit = async event => {
     event.preventDefault();
@@ -142,7 +158,7 @@ export function password(label, current = false) {
 }
 
 export function secret(title, label, text, detail) {
-  const value = input(title,'textarea',{value:text,readOnly:true,spellcheck:false,rows:3});
+  const value = input(title,'textarea',{value:text,readOnly:true,spellcheck:false,rows:text.length > 300 ? 10 : 3});
   const status = Object.assign(el('p','hint'),{role:'status'});
   const copy = primary(label,async () => {
     try {
@@ -153,6 +169,6 @@ export function secret(title, label, text, detail) {
       status.textContent = 'Copy the selected text.';
     }
   });
-  const d = dialog(title,hint(detail),value,status,row(copy,button('Done',() => d.close())));
+  const d = dialog(title,hint(detail),value,status,el('div','foot',button('Done',() => d.close()),copy));
   d.addEventListener('close',() => { value.value = ''; });
 }

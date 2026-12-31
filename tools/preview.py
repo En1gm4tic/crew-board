@@ -184,6 +184,20 @@ def examples(app):
             "Yes. If the laptop’s clock is off, the older edit looks newer. Compare server revisions, not local times.",
         )
         act(t, "pin")
+        search = question(
+            "sam",
+            "Why does search drop the last result?",
+            "The list always misses one row when a page is full. I can repeat it with any project.",
+            api[0],
+            to=("riley-ai",),
+        )
+        reply(
+            search,
+            "riley-ai",
+            "The page size is off by one in `search/page.ts`:\n\n"
+            "```ts\nconst end = offset + limit - 1;\nreturn rows.slice(offset, end);\n```\n\n"
+            "`slice` already leaves out the end, so the `- 1` drops a row. I can prepare a fix if @sam agrees.",
+        )
         work_examples(post, store)
         # Stagger the sample clock to make chronology readable, without live updates.
         with store.tx(write=True) as db:
@@ -322,20 +336,24 @@ def sandbox(port, *, workspace=None, web=None):
         html = html.replace("</head>", '<link rel="stylesheet" href="/crew/sample.css"></head>', 1)
         links = "".join(f'<a href="/crew/preview/{id}">{seat[0]}</a>' for id, seat in SEATS.items())
         label = (
-            '<aside id="crew-sample"><b>Local sample</b><span>Fictional threads · switch seat</span>'
-            + links
-            + "</aside>"
+            '<aside id="crew-sample" aria-label="Local sample"><b>Local sample</b>'
+            f"<span>Made-up team. View as</span>{links}</aside>"
         )
         index.write_text(html.replace("</body>", label + "</body>", 1), encoding="utf8")
         (site / "sample.css").write_text(
             """
-        #crew-sample {display:flex;position:fixed;align-items:center;justify-content:center;top:0;inset-inline:0;height:27px;
-          gap:15px;z-index:2147483646;background:#163245;color:#d8edfc;font:12px/1.1 system-ui,sans-serif;white-space:nowrap}
-        #crew-sample b {color:#afdbf5;text-transform:uppercase;letter-spacing:.08em;font-size:10px}
-        #crew-sample a {color:#eaf7ff;text-decoration:underline;text-underline-offset:2px}
-        html body {padding-top:27px!important;box-sizing:border-box;}
-        #app .board {height:calc(100dvh - 27px)}
-        @media (max-width:590px){#crew-sample span{display:none} #crew-sample{gap:10px;font-size:11px}}
+        #crew-sample {display:flex; position:fixed; inset:0 0 auto; z-index:1; align-items:center; justify-content:center;
+          height:32px; gap:4px; background:#2b3f4d; color:#dfe2e5; font:12px/16px Plex,sans-serif; white-space:nowrap}
+        #crew-sample b {font-weight:600; color:#f6f7f8}
+        #crew-sample span {margin:0 8px}
+        #crew-sample a {padding:8px; color:#afdbf5}
+        #crew-sample a:focus-visible {outline-offset:-4px}
+        html body {padding-top:32px; box-sizing:border-box}
+        #app .board {height:calc(100dvh - 32px)}
+        #app .gate, #app>p {min-height:calc(100dvh - 32px)}
+        @media (min-width:641px) {dialog.menu {margin-top:92px}}
+        @media (max-width:640px) {#crew-sample a {padding:8px 12px}}
+        @media (max-width:380px) {#crew-sample span {display:none}}
         """,
             encoding="utf8",
         )

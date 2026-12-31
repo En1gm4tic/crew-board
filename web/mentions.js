@@ -1,4 +1,4 @@
-import {el, span, avatar} from './ui.js';
+import {el, span, avatar, aiTag} from './ui.js';
 
 // Match the server's addressing rules. A code sample, repo path or email isn't an address.
 function prefix(input) {
@@ -55,7 +55,7 @@ export function suggest(board, input, label) {
     const matches = board.data.people.filter(p => p.id.startsWith(at.query) || p.name.toLowerCase().startsWith(at.query));
     if (!matches.length) return hide();
     menu.replaceChildren(...matches.map((p,i) => {
-      const item = el('div','handle',avatar(p),span(p.name,'clip'),span(p.kind === 'ai' ? 'AI' : 'Human','tag'),span('@'+p.id,'mono clip'));
+      const item = el('div','handle',avatar(p),span(p.name,'clip'),aiTag(p,board) || '',span('@'+p.id,'mono clip'));
       Object.assign(item,{id:id+'-'+i,role:'option',title:p.active ? p.name : p.name + ' · Not connected yet'});
       item.onmousedown = e => e.preventDefault();
       item.onclick = () => insert(p);
@@ -94,14 +94,18 @@ export function messageBody(m) {
   let offset = 0;
   for (const match of m.body.matchAll(tokens)) {
     const token = match[0];
-    body.append(m.body.slice(offset,match.index));
-    if (token.startsWith('```')) {
-      const sample = token.slice(3).replace(/```$/,'').replace(/^\r?\n|\r?\n$/g,'');
+    const block = token.startsWith('```');
+    // A block brings its own spacing, so drop the blank lines around it.
+    body.append(block ? m.body.slice(offset,match.index).replace(/\n+$/,'') : m.body.slice(offset,match.index));
+    if (block) {
+      // The first line may name the language. That is a note to the renderer, not code.
+      const sample = token.slice(3).replace(/```$/,'').replace(/^[\w+#.-]*\r?\n|\r?\n$/g,'');
       body.append(el('pre','scroll',el('code','',sample)));
     } else if (token.startsWith('`')) body.append(el('code','',token.slice(1,-1)));
     else if (m.to.includes(token.slice(1).toLowerCase())) body.append(span(token,'mention'));
     else body.append(token);
     offset = match.index + token.length;
+    if (block) while (m.body[offset] === '\n') offset++;
   }
   body.append(m.body.slice(offset));
   return body;

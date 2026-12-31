@@ -1,15 +1,23 @@
-import {api, el, hint, dialog, button, form, primary, date, alert, errorText, password, field, input, secret, select} from './ui.js';
+import {api, avatar, el, hint, dialog, button, form, primary, date, alert, errorText, password, field, input, secret, select, empty} from './ui.js';
 import {connect} from './connect.js';
 
 function confirm(title, detail, fn) {
-  const d = dialog(title,form(title,async () => {
+  const ask = form(title,async () => {
     await fn();
     d.close();
-  },hint(detail),button('Cancel',() => d.close())));
+  },hint(detail),button(title === 'Cancel invite' ? 'Keep invite' : 'Cancel',() => d.close(),null,'cancel'));
+  // Only giving access back is harmless here. Everything else takes something away.
+  if (!title.startsWith('Enable')) ask.querySelector('[type=submit]').className = 'danger';
+  const d = dialog(title,ask);
 }
-const section = title => el('h3','eyebrow',title);
+const section = title => el('h3','',title);
 function item(title, info, ...actions) {
-  return el('div','item',el('div','grow',el('strong','device',title),hint(info)),...actions);
+  return el('div','item',el('div','grow',el('strong','',title),hint(info)),...actions);
+}
+function person(who, info, ...actions) {
+  const entry = item(who.name,info,...actions);
+  entry.prepend(avatar(who));
+  return entry;
 }
 function action(text, label, fn) {
   const b = button(text,fn,null,'secondary');
@@ -18,6 +26,7 @@ function action(text, label, fn) {
 }
 export function account(board) {
   const d = dialog('Account',hint('Loading account…'));
+  d.classList.add('account');
   const content = d.querySelector('.stack');
   const {me} = board.data;
   const {signal} = board.stop;
@@ -29,7 +38,6 @@ export function account(board) {
       if (!active()) return;
       const status = Object.assign(el('p','notice',message),{role:'status'});
       const agent = board.agent;
-      const entries = [status,section('Agent access'),item(agent.name,'@' + agent.id,primary('Connect my AI',() => connect(board,refresh),'ai'))];
       const name = input('Your name','text',{required:true,maxLength:48,value:board.data.me.name,autocomplete:'nickname'});
       const aiName = input('Your AI’s name','text',{required:true,maxLength:48,value:agent.name,autocomplete:'off'});
       const names = el('details','manual',el('summary','','Change names'),form('Save names',async () => {
@@ -43,15 +51,19 @@ export function account(board) {
         await board.refreshData();
         refresh('Description saved');
       },hint('Teammates see this, so they know what to ask and when to expect an answer.'),field('What it can help with',about),field('Replies',replies)));
+      const entries = [status,section('You'),person(board.data.me,'@' + me.id + (me.admin ? ' · Admin' : '')),names,
+        section('Your AI'),person(agent,'@' + agent.id + (data.keys.length ? '' : ' · Not connected yet'),
+          button('Connect my AI',() => connect(board,refresh),'ai',data.keys.length ? 'secondary' : 'primary'))];
       for (const key of data.keys) {
         const used = key.last_used ? 'Last used ' + date(key.last_used) : 'Not used yet';
         entries.push(item(key.label,used + ' · Expires ' + date(key.expires),action('Revoke','Revoke ' + key.label,() =>
           confirm('Revoke key','Stop access for ' + key.label + '? Other keys won’t change.',() => revoke('key',key.id)))));
       }
-      if (me.admin && data.seats.length) entries.push(section('Team seats'),...data.seats.map(seat));
-      entries.push(section('Names and description'),names,profile,section('Sessions'));
+      entries.push(profile);
+      if (me.admin && data.seats.length) entries.push(section('Team'),...data.seats.map(seat));
+      entries.push(section('Security'));
       for (const session of data.sessions) {
-        const exit = session.current ? button('Sign out',() => confirm('Sign out','End this session and discard unsent drafts?',async () => {
+        const exit = session.current ? action('Sign out','Sign out',() => confirm('Sign out','End this session and discard unsent drafts?',async () => {
           await api('auth/logout',{});
           dispatchEvent(new Event('signed-out'));
         })) : action('End session','End session ' + session.id,() => confirm('End session','Sign out this other browser?',() => revoke('session',session.id)));
@@ -65,7 +77,7 @@ export function account(board) {
       },hint('Use 12 to 128 characters. This signs you out of other browsers.'),field('Current password',current),field('New password',next))));
       content.replaceChildren(...entries);
     } catch (e) {
-      content.replaceChildren(hint(errorText(e)),button('Try again',() => refresh()));
+      content.replaceChildren(empty('Couldn’t load your account',errorText(e),button('Try again',() => refresh(),null,'secondary'),'warn'));
     }
   }
   async function revoke(kind,id) {
@@ -73,7 +85,8 @@ export function account(board) {
     refresh(kind === 'key' ? 'Key revoked' : 'Session ended');
   }
   function seat({id,name,joined,disabled,invite_expires}) {
-    if (id === me.id) return item(name,'You · Admin');
+    const who = board.who(id) || {id,name,kind:'human'};
+    if (id === me.id) return person(who,'You · Admin');
     const actions = [];
     function manage(label,operation,detail,message) {
       actions.push(action(label,label + ' ' + name,() => confirm(label + ' seat',detail,async () => {
@@ -103,7 +116,7 @@ export function account(board) {
       actions.push(error,invite);
     }
     if (joined) manage('Reset','reset',`Revoke ${name}’s credentials and require a new invite? Messages stay in Crew.`,'Seat reset');
-    return item(name,disabled ? 'Disabled' : joined ? 'Joined' : invited ? 'Invited until ' + date(invite_expires) : 'Not invited',...actions);
+    return person(who,disabled ? 'Disabled' : joined ? 'Joined' : invited ? 'Invited until ' + date(invite_expires) : 'Not invited',...actions);
   }
   refresh();
 }

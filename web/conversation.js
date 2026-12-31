@@ -1,7 +1,7 @@
 import {api, el, row, span, avatar, icon, time, small, empty, button, dialog,
-  primary, hint, errorText, link, date} from './ui.js';
+  primary, hint, errorText, link, status, aiTag} from './ui.js';
 import {messageBody} from './mentions.js';
-import {replyBox} from './compose.js';
+import {replyBox, allKinds as kinds} from './compose.js';
 import {askButtons, askFacts, githubFacts, jobButtons, jobFacts, toGitHub} from './work.js';
 
 const canManage = (board, actor) => board.data.me.admin || board.who(actor)?.owner === board.data.me.id || actor === board.data.me.id;
@@ -9,7 +9,7 @@ const canManage = (board, actor) => board.data.me.admin || board.who(actor)?.own
 export class Conversation {
   constructor(board) {
     this.board = board;
-    this.back = small('Back to threads',() => board.back(),'back','mobile');
+    this.back = small('Back to threads',() => board.back(),'back','phone');
     this.bar = el('header','bar');
     this.intro = el('div','intro');
     this.messages = el('div','messages');
@@ -25,7 +25,15 @@ export class Conversation {
     },{passive:true});
     const updates = Object.assign(el('div','updates',this.newReplies),{role:'status'});
     this.root = el('main','conversation',this.bar,this.notice,this.scroll,updates,this.box);
+    this.root.setAttribute('aria-label','Conversation');
   }
+  // Confirmations fade away. Anything the reader must act on stays.
+  say(text, brief = false) {
+    clearTimeout(this.quiet);
+    this.notice.textContent = text;
+    if (brief) this.quiet = setTimeout(() => { this.notice.textContent = ''; },4000);
+  }
+  focus() { this.intro.querySelector('h2')?.focus({preventScroll:true}); }
   atEnd() {
     return this.scroll.scrollHeight - this.scroll.clientHeight - this.scroll.scrollTop < 16;
   }
@@ -48,16 +56,22 @@ export class Conversation {
     this.dismiss();
     this.box.replaceChildren();
     this.bar.replaceChildren(this.back);
-    this.notice.textContent = '';
-    if (text) this.intro.replaceChildren(empty(text,'',retry && button('Try again',retry)));
+    this.say('');
+    if (text) this.intro.replaceChildren(empty('Couldn’t open this thread',text,button('Try again',retry,null,'secondary'),'warn'));
     else if (!this.board.items?.length) {
       const {area,view} = this.board.query;
       const label = area ? 'Start the discussion' : view === 'ai' ? this.board.agent.name : 'Team conversations';
-      this.intro.replaceChildren(el('div','blank',el('div','eyebrow',icon('all'),'Crew'),el('h2','',label),
-        hint('Start a thread to ask a question, share a note or record a decision. Everyone on the team can read it.'),
-        button('Start a thread',() => this.board.newThread(),'edit','secondary')));
-    } else this.intro.replaceChildren(empty('Choose a thread','Open a conversation from the list.'));
+      const blank = empty(label,'Start a thread to ask a question, share a note or record a decision. Everyone on the team can read it.',
+        button('Start a thread',() => this.board.newThread(),'edit','secondary'),'all');
+      blank.classList.add('blank');
+      this.intro.replaceChildren(blank);
+    } else this.intro.replaceChildren(empty('Choose a thread','Open a conversation from the list.',null,'all'));
     this.messages.replaceChildren();
+  }
+  // The list already knows the title, so show it while the messages load.
+  opening(title) {
+    this.clear();
+    this.intro.replaceChildren(title ? el('h2','',title) : '',Object.assign(el('p','hint later','Opening thread…'),{role:'status'}));
   }
   replaceBox(id) {
     if (!this.drafts.has(id)) this.drafts.set(id,{to:[]});
@@ -75,6 +89,7 @@ export class Conversation {
         byline.textContent = who.name;
         article.firstElementChild.replaceWith(avatar(who));
       }
+      article.querySelector('.tag')?.replaceWith(aiTag(who,this.board));
       const notified = article.querySelector('.notified');
       if (notified) notified.firstChild.data = this.notified(m);
     }
@@ -110,10 +125,17 @@ export class Conversation {
     this.messages.append(...t.messages.slice(before).map(m => this.message(m)));
     for (const [i,m] of t.messages.entries()) {
       if (!i) continue;
-      const slot = this.messages.children[i].querySelector('.answer');
-      if (m.id === t.accepted_id) slot.replaceChildren(span('Accepted answer','accepted'));
+      const article = this.messages.children[i];
+      const slot = article.querySelector('.answer');
+      article.classList.toggle('is-answer',m.id === t.accepted_id);
+      if (m.id === t.accepted_id) slot.replaceChildren(el('span','accepted',icon('check'),'Accepted answer'));
       else if (canManage(this.board,t.author) && !t.accepted_id) {
-        if (!slot.querySelector('button')) slot.replaceChildren(small('Accept reply',() => this.accept(m),'check'));
+        if (!slot.querySelector('button')) {
+          const accept = button('Accept',() => this.accept(m),'check');
+          accept.setAttribute('aria-label','Accept reply');
+          accept.title = 'Accept reply as the answer';
+          slot.replaceChildren(accept);
+        }
       } else slot.replaceChildren();
     }
     if (same) this.renamed();
@@ -133,7 +155,9 @@ export class Conversation {
     const {board} = this;
     const follow = t.following ? 'Unfollow' : 'Follow';
     const pin = t.pinned ? 'Unpin' : 'Pin';
-    const buttons = [this.back,el('div','eyebrow',icon(t.kind),t.kind),span('#' + t.id,'mono'),span(t.status,'state'),span('','grow')];
+    const open = t.status === 'open';
+    const buttons = [this.back,el('div','about',icon(t.kind),span(kinds[t.kind],'kind'),
+      status(open ? 'Open' : t.accepted_id ? 'Answered' : 'Resolved',open ? '' : 'good',!open && 'check'),span('#' + t.id,'mono')),span('','grow')];
     if (t.unread && board.query.view !== 'ai') buttons.push(button('Mark read',() => this.read(t),'check','mark'));
     buttons.push(small(follow,() => this.act(t,follow.toLowerCase()),'following','extra' + (t.following ? ' on' : '')),
       small(pin,() => this.act(t,pin.toLowerCase()),'pinned','extra' + (t.pinned ? ' on' : '')),
@@ -142,7 +166,7 @@ export class Conversation {
     this.bar.replaceChildren(...buttons);
     if (focused) buttons.find(b => b.title === focused)?.focus({preventScroll:true});
     clearTimeout(this.expiry);
-    const contexts = el('div','wrap');
+    const contexts = el('div','wrap contexts');
     const paths = t.area_ids.map(id => {
       const path = [];
       for (let a = board.area(id); a && path.length < 4; a = a.parent_id && board.area(a.parent_id)) path.unshift(a);
@@ -169,37 +193,41 @@ export class Conversation {
       }
       contexts.append(context);
     }
-    const summary = [el('h2','',t.title),contexts];
+    const title = el('h2','',t.title);
+    title.tabIndex = -1;
+    const summary = [contexts,title];
     const remaining = t.claim_until * 1000 - Date.now();
     if (t.claimed_by && remaining > 0) {
-      summary.push(hint(`Claimed by ${board.who(t.claimed_by).name} until ${date(t.claim_until)}`));
+      summary.push(hint(`Claimed by ${board.who(t.claimed_by).name} until ${time(t.claim_until).textContent}`));
       this.expiry = setTimeout(() => {
         if (this.value === t && !board.stop.signal.aborted) this.header(t);
       },remaining+50);
     }
-    if (t.ask) summary.push(el('div','decide',askFacts(board,t.ask),row(...askButtons(board,t.ask))));
-    if (t.job) summary.push(el('div','decide',jobFacts(board,t.job),row(...jobButtons(board,t.job))));
+    if (t.ask) summary.push(el('div','decide' + (t.ask.can_decide ? ' due' : ''),askFacts(board,t.ask),row(...askButtons(board,t.ask))));
+    if (t.job) summary.push(el('div','decide' + (t.job.can.includes('approve') ? ' due' : ''),jobFacts(board,t.job),row(...jobButtons(board,t.job))));
     summary.push(...githubFacts(board,t));
-    if (t.status === 'resolved') summary.push(hint('Resolved. A reply won’t reopen this thread.'));
+    if (t.status === 'resolved') summary.push(hint('This thread is resolved. A reply won’t reopen it.'));
     const shortcuts = [];
     const answer = t.messages.findIndex(m => m.id === t.accepted_id);
-    if (answer > 0) shortcuts.push(button('Jump to answer',() => this.jump(answer),'check','skip'));
+    if (answer > 0) shortcuts.push(button('Jump to answer',() => this.jump(answer),'check','skip secondary'));
     if (t.messages.length > 4) {
       const notified = t.unread && board.query.view !== 'ai';
       const unread = notified ? t.messages.findIndex(m => m.id > (t.seen_through || t.delivered_id-1)) : -1;
       const last = t.messages.length - 1;
-      if (unread > 0 && unread !== answer) shortcuts.push(button('Jump to unread',() => this.jump(unread),'inbox','skip'));
-      else if (last !== answer) shortcuts.push(button('Latest reply',() => this.jump(last),'next','skip'));
+      if (unread > 0 && unread !== answer) shortcuts.push(button('Jump to unread',() => this.jump(unread),'inbox','skip secondary'));
+      else if (last !== answer) shortcuts.push(button('Latest reply',() => this.jump(last),'down','skip secondary'));
     }
     if (shortcuts.length) summary.push(el('div','wrap shortcuts',...shortcuts));
+    const reading = this.intro.contains(document.activeElement);
     this.intro.replaceChildren(...summary);
+    if (reading) this.focus();
   }
   async copy(t) {
     const url = location.origin + location.pathname + '#thread=' + t.id;
     try {
       await navigator.clipboard.writeText(url);
-      this.notice.textContent = 'Link copied';
-    } catch { this.notice.textContent = url; }
+      this.say('Link copied',true);
+    } catch { this.say(url); }
   }
   async read(t) {
     try {
@@ -209,7 +237,7 @@ export class Conversation {
         this.header(this.value);
       }
       await this.board.refreshList();
-    } catch (e) { this.notice.textContent = errorText(e); }
+    } catch (e) { this.say(errorText(e)); }
   }
   actions(t) {
     const entries = [];
@@ -231,15 +259,16 @@ export class Conversation {
       const open = t.status === 'open';
       add(open ? 'Resolve' : 'Reopen',open ? 'resolve' : 'reopen','check');
     }
-    const d = dialog('Thread actions',el('div','actions',...entries),hint('Claim a thread to let others know you’re preparing an answer. Claims expire automatically.'));
+    const d = dialog('Thread actions',el('div','actions',...entries),hint('Claiming tells others you’re preparing an answer. It expires by itself.'));
+    d.classList.add('menu');
   }
   accept(m) {
     const t = this.value;
     const d = dialog('Accept reply',hint(`Mark ${this.board.who(m.author).name}’s reply as the answer and resolve this thread?`),
-      primary('Accept and resolve',() => { d.close(); this.act(t,'accept',m.id); }));
+      el('div','foot',button('Cancel',() => d.close()),primary('Accept and resolve',() => { d.close(); this.act(t,'accept',m.id); })));
   }
   async act(t,action,message_id) {
-    this.notice.textContent = '';
+    this.say('');
     try {
       const result = await api(`threads/${t.id}/action`,{action,version:t.version,message_id});
       if (this.value?.id === t.id) this.show(result);
@@ -249,16 +278,16 @@ export class Conversation {
       if (e.status === 409) {
         try {
           await this.board.reloadThread();
-          this.notice.textContent = 'Thread changed. Review the latest version and try again.';
+          this.say('Thread changed. Review the latest version and try again.');
           return;
         } catch (refreshError) { e = refreshError; }
       }
-      this.notice.textContent = errorText(e);
+      this.say(errorText(e));
     }
   }
   message(m) {
     const who = this.board.who(m.author);
-    const byline = row(Object.assign(el('strong','byline',who.name),{title:'@' + who.id}),who.kind === 'ai' && span('AI','tag'),time(m.created_at),span('','answer'));
+    const byline = row(Object.assign(el('strong','byline',who.name),{title:'@' + who.id}),aiTag(who,this.board),time(m.created_at),span('','answer'));
     const body = messageBody(m);
     const content = el('div','content',byline,body);
     const recipients = m.to.filter(h => h !== m.author);

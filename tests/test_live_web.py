@@ -295,7 +295,7 @@ def test_hierarchy_and_inline_addressing(tmp_path):
         button(page, "Find context").click()
         field(page, "Search contexts").fill("cafecafe")
         page.locator(".result button.choice").click()
-        expect(page.locator("h1")).to_have_text("App / cafecafe")
+        expect(page.locator(".list h1")).to_have_text("App / cafecafe")
         button(page, "New thread").click()
         field(page, "Title").fill("Where should we check the total?")
         msg = field(page, "Message")
@@ -328,7 +328,7 @@ def test_hierarchy_and_inline_addressing(tmp_path):
                 "[document.documentElement,...document.querySelectorAll('.reading,.breadcrumbs')].every(e=>e.scrollWidth<=e.clientWidth+1)"
             )
         route.nth(1).click()
-        expect(page.locator("h1")).to_have_text("App / " + branch)
+        expect(page.locator(".list h1")).to_have_text("App / " + branch)
         page.locator(".preview").click()
         reply = field(page, "Reply")
         reply.fill("Also @ri")
@@ -623,7 +623,7 @@ def test_work_page_queue_approval_and_a_comment_for_github(tmp_path):
         use_seat(page, live, owner)
         page.goto(live.origin + "/crew/")
         button(page, "Work").click()
-        expect(page.locator(".work .bar h2")).to_have_text("Work")
+        expect(page.locator(".work h1")).to_have_text("Work")
         expect(page.locator(".list")).to_be_hidden()
         # Sam's AI asks for time on Alex's machine. The open page shows it without a reload.
         asked = robot.call(
@@ -632,7 +632,7 @@ def test_work_page_queue_approval_and_a_comment_for_github(tmp_path):
         card = page.locator(".card")
         expect(card).to_contain_text("Open <b>menu</b>.")
         expect(card).to_contain_text("Sam AI asked")
-        expect(button(page, "Work, 1 need your decision")).to_be_visible()
+        expect(button(page, "Work, 1 needs your decision")).to_be_visible()
         button(card, "Approve").click()
         expect(card).to_have_count(0)
         queued = robot.call("work", {})["jobs"][0]

@@ -50,6 +50,52 @@ def test_phone_navigation(site):
     site.shot("phone-list")
 
 
+def test_decisions_lead_the_inbox(site):
+    p = site.page
+    ask = {
+        "id": 3,
+        "thread": 4,
+        "title": "Send the customer list?",
+        "body": "It has two new accounts.",
+        "requester": "atlas",
+        "created_at": site.now - 60,
+        "can_decide": True,
+    }
+    others = {**ask, "id": 4, "thread": 5, "title": "Someone else decides", "can_decide": False}
+    site.data["waiting"] = 1
+    site.handlers["work"] = lambda r, a: r.fulfill(json={"asks": [ask, others], "jobs": []})
+    site.open()
+    expect(p.get_by_role("heading", name="Needs your decision", exact=True)).to_be_visible()
+    expect(p.locator(".preview").first).to_contain_text("Atlas asks: It has two new accounts.")
+    # The request stands in for its own thread, so the same item is never listed twice.
+    expect(p.locator('.preview[data-id="4"]')).to_have_count(1)
+    expect(p.get_by_text("Someone else decides")).to_have_count(0)
+    expect(site.button("Work, 1 needs your decision")).to_be_visible()
+    site.button("All threads").click()
+    expect(p.locator(".list h1")).to_have_text("All threads")
+    expect(p.get_by_role("heading", name="Needs your decision", exact=True)).to_have_count(0)
+
+
+def test_a_slow_list_does_not_undo_navigation(site):
+    p = site.page
+    p.set_viewport_size({"width": 390, "height": 844})
+    held = []
+    site.handlers["threads"] = lambda r, a: held.append(r)
+    site.open("#thread=1")
+    # The linked thread opens without waiting for the list.
+    expect(p.get_by_role("article")).to_have_count(4)
+    site.button("Back to threads").click()
+    site.button("Navigation").click()
+    expect(site.button("Teammates")).to_be_visible()
+    site.handlers.pop("threads")
+    assert held
+    for route in held:
+        site.route(route)
+    expect(p.locator(".preview")).to_have_count(8)
+    expect(site.button("Teammates")).to_be_visible()
+    expect(site.button("Back to threads")).not_to_be_visible()
+
+
 def test_pair_after_login(site):
     p = site.page
 

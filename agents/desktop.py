@@ -33,8 +33,12 @@ spec = importlib.util.spec_from_file_location("crew_client", SCRIPT)
 crew = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(crew)
 
-BG, PANEL, HOVER = "#191B1E", "#2A2E33", "#393F46"
-INK, MUTED, ICE, DARK = "#F2F5F8", "#B9C1CA", "#AFDBF5", "#122532"
+# The same names and values as web/crew.css.
+BASE, WELL, RAISED, HOVER, PRESS = "#17191b", "#0c0d0e", "#22252a", "#2a2e33", "#383d43"
+INK, SOFT, ACCENT, ACCENT_HOVER, ON_ACCENT = "#f6f7f8", "#b9bfc5", "#AFDBF5", "#cfeafb", "#0c1a23"
+WASH, WARN = "#1e2b34", "#ffca9e"
+TEXT, STRONG, MONO = "Segoe UI", "Segoe UI Semibold", "Consolas"
+STEPS = {"new": 1, "starting": 1, "failed": 1, "waiting": 2, "paired": 3, "existing": 3}
 CLIENTS = {
     "Hermes": "Run in PowerShell with your private Hermes profile active. Choose “select” for tools. See README.md for read-only or two-way Q&A.",
     "Other MCP": "Merge this stdio entry into your project's MCP settings. Keep any other servers already there.",
@@ -67,60 +71,59 @@ class Wizard:
         self.state = "existing" if self.path and self.path.is_file() else "new"
         self.buttons = {}
         root.title("Connect Crew")
-        root.configure(bg=BG)
+        root.configure(bg=BASE)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.width = root.winfo_pixels("405p")
         style = ttk.Style(root)
         style.theme_use("clam")
         style.configure(
             "Vertical.TScrollbar",
-            background=HOVER,
-            troughcolor=BG,
-            arrowcolor=MUTED,
-            bordercolor=BG,
-            lightcolor=HOVER,
-            darkcolor=HOVER,
+            background=PRESS,
+            troughcolor=WELL,
+            arrowcolor=SOFT,
+            bordercolor=WELL,
+            lightcolor=PRESS,
+            darkcolor=PRESS,
         )
-        style.map("Vertical.TScrollbar", background=[("active", "#515D68")])
-        for name, bg, fg, hover in [
-            ("TButton", PANEL, INK, HOVER),
-            ("Primary.TButton", ICE, DARK, "#D0ECFD"),
+        style.map("Vertical.TScrollbar", background=[("active", SOFT)])
+        for name, bg, fg, hover, press in [
+            ("TButton", RAISED, INK, HOVER, PRESS),
+            ("Selected.TButton", WASH, ACCENT, WASH, WASH),
+            ("Primary.TButton", ACCENT, ON_ACCENT, ACCENT_HOVER, ACCENT),
         ]:
             style.configure(
                 name,
-                font=("Segoe UI Semibold", 11),
-                padding=(12, 9),
+                font=(STRONG, 10),
+                padding=(16, 8),
                 relief="flat",
                 borderwidth=0,
                 foreground=fg,
                 background=bg,
                 focuscolor=fg,
             )
-            style.map(
-                name, background=[("pressed", "#83B5D2" if bg == ICE else "#444B54"), ("active", hover)]
-            )
-        shell = tk.Frame(root, bg=BG, padx=26, pady=22)
+            style.map(name, background=[("pressed", press), ("active", hover)])
+        shell = tk.Frame(root, bg=BASE, padx=24, pady=24)
         shell.pack(fill="both", expand=True)
-        self.label(shell, crew.NAME.upper(), ICE, 10, "Consolas")
-        self.label(shell, "Connect your AI", INK, 21, "Segoe UI Semibold", (3, 15))
-        self.tabs = tk.Frame(shell, bg=BG)
+        self.label(shell, "Connect your AI to " + crew.NAME, INK, 18, STRONG, (0, 16))
+        self.label(shell, "Where will you use it?", size=10, pady=(0, 4))
+        self.tabs = tk.Frame(shell, bg=BASE)
         self.tabs.pack(fill="x")
         self.tabs.columnconfigure((0, 1, 2), weight=1, uniform="client")
         for i, client in enumerate(CLIENTS):
             self.button(self.tabs, client, lambda name=client: self.choose(name)).grid(
-                row=0, column=i, sticky="ew", padx=(0 if not i else 4, 0)
+                row=0, column=i, sticky="ew", padx=(4 if i else 0, 0)
             )
-        self.body = tk.Frame(shell, bg=BG)
-        self.body.pack(fill="both", expand=True, pady=(22, 0))
+        self.body = tk.Frame(shell, bg=BASE)
+        self.body.pack(fill="both", expand=True, pady=(24, 0))
         self.choose(self.client)
 
-    def label(self, parent, text, color=MUTED, size=11, family="Segoe UI", pady=(0, 0)):
+    def label(self, parent, text, color=SOFT, size=11, family=TEXT, pady=(0, 0)):
         import tkinter as tk
 
         item = tk.Label(
             parent,
             text=text,
-            bg=BG,
+            bg=BASE,
             fg=color,
             font=(family, size),
             anchor="w",
@@ -131,6 +134,18 @@ class Wizard:
         )
         item.pack(fill="x", pady=pady)
         return item
+
+    def heading(self, text):
+        self.label(self.body, f"Step {STEPS[self.state]} of 3", size=10)
+        self.label(self.body, text, INK, 14, STRONG, (0, 8))
+
+    def footer(self):
+        import tkinter as tk
+
+        # Actions stay at the bottom edge while the text above them changes.
+        footer = tk.Frame(self.body, bg=BASE)
+        footer.pack(side="bottom", fill="x", pady=(16, 0))
+        return footer
 
     def button(self, parent, text, action, primary=False):
         from tkinter import ttk
@@ -145,7 +160,7 @@ class Wizard:
     def choose(self, client):
         self.client = client
         for name in CLIENTS:
-            self.buttons[name].configure(style="Primary.TButton" if name == client else "TButton")
+            self.buttons[name].configure(style="Selected.TButton" if name == client else "TButton")
         self.render()
 
     def render(self):
@@ -156,12 +171,22 @@ class Wizard:
             widget.destroy()
         self.buttons = {k: self.buttons[k] for k in CLIENTS}
         if self.state in ("existing", "paired"):
-            title = "Device paired" if self.state == "paired" else "Saved key found · not verified"
-            self.label(self.body, title, ICE, 12, "Segoe UI Semibold")
-            self.label(self.body, CLIENTS[self.client], INK, pady=(5, 12))
+            paired = self.state == "paired"
+            self.heading(
+                "Device paired. Add it to your AI" if paired else "Add the saved key to your AI"
+            )
+            if not paired:
+                self.label(
+                    self.body,
+                    "Found a key on this computer. It hasn’t been checked.",
+                    WARN,
+                    pady=(0, 8),
+                )
+            self.label(self.body, CLIENTS[self.client], pady=(0, 12))
             self.snippet = instructions(self.client, self.path)
             is_json = self.client == "Other MCP"
-            viewer = tk.Frame(self.body, bg=BG)
+            footer = self.footer()
+            viewer = tk.Frame(self.body, bg=BASE)
             self.scroll = ttk.Scrollbar(viewer)
             self.scroll.pack(side="right", fill="y")
             box = tk.Text(
@@ -170,27 +195,26 @@ class Wizard:
                 width=1,
                 height=10 if is_json else 6,
                 wrap="char",
-                bg="#101214",
+                bg=WELL,
                 fg=INK,
-                font=("Consolas", 10),
+                font=(MONO, 10),
                 relief="flat",
                 padx=12,
-                pady=10,
+                pady=12,
                 highlightthickness=1,
-                highlightbackground=PANEL,
-                highlightcolor=ICE,
+                highlightbackground=HOVER,
+                highlightcolor=ACCENT,
             )
             self.scroll.configure(command=box.yview)
             box.insert("1.0", self.snippet)
             box.configure(state="disabled")
             box.pack(fill="both", expand=True)
-            footer = tk.Frame(self.body, bg=BG)
-            footer.pack(side="bottom", fill="x")
             viewer.pack(fill="both", expand=True)
             self.note = self.label(
                 footer,
                 "Includes file paths, not your key. Keep the kit in this folder.",
-                pady=(12, 14),
+                size=10,
+                pady=(0, 16),
             )
             self.button(footer, "Copy JSON" if is_json else "Copy command", self.copy, True).pack(
                 side="right"
@@ -198,43 +222,42 @@ class Wizard:
             self.button(footer, "Close", self.close).pack(side="left")
             return
         if self.state == "waiting":
-            self.label(self.body, "Waiting for browser approval", INK, 13, "Segoe UI Semibold")
-            self.label(self.body, self.code, ICE, 28, "Consolas", (7, 7))
+            self.heading("Approve it in your browser")
             self.note = self.label(
                 self.body, "Enter this code yourself at " + self.origin + "/crew/#pair"
             )
+            self.label(self.body, self.code, ACCENT, 28, MONO, (8, 8))
             self.label(
                 self.body,
                 "Check the AI name and approve only your own request. Keep this window open until pairing finishes.",
-                INK,
-                pady=(10, 14),
             )
-            self.button(self.body, "Open Crew", self.open_browser, True).pack(side="right")
-            self.button(self.body, "Cancel", self.cancel).pack(side="left")
+            footer = self.footer()
+            self.button(footer, "Open Crew", self.open_browser, True).pack(side="right")
+            self.button(footer, "Cancel", self.cancel).pack(side="left")
             return
-        self.label(self.body, "Pair this computer", INK, 13, "Segoe UI Semibold")
-        self.label(
-            self.body,
-            "Use a short code to approve access in your browser. Your AI can read and post to the whole team.",
-            INK,
-            pady=(5, 10),
-        )
-        self.label(
-            self.body,
-            "Crew saves a private key on this computer. You decide when to add the connection. No client settings change here.",
-            pady=(0, 16),
-        )
-        if self.state == "starting":
-            self.label(self.body, "Requesting code…", ICE)
-            return
+        self.heading("Pair this computer")
         if self.state == "failed":
             self.label(
                 self.body,
                 "Pairing didn’t finish. Check your connection. If you approved, revoke any unused device in Account before retrying.",
-                "#FFCA9E",
-                pady=(0, 14),
+                WARN,
+                pady=(0, 12),
             )
-        self.button(self.body, "Get pairing code", self.start, True).pack(side="right")
+        self.label(
+            self.body,
+            "Use a short code to approve access in your browser. Your AI can read and post to the whole team.",
+            INK,
+            pady=(0, 12),
+        )
+        self.label(
+            self.body,
+            "Crew saves a private key on this computer. You decide when to add the connection. No client settings change here.",
+        )
+        footer = self.footer()
+        if self.state == "starting":
+            self.label(footer, "Requesting code…", ACCENT, pady=(8, 8))
+            return
+        self.button(footer, "Get pairing code", self.start, True).pack(side="right")
 
     def start(self):
         self.state = "starting"
@@ -277,9 +300,7 @@ class Wizard:
         try:
             os.startfile(url)  # noqa: S606 - fixed browser path on the validated Crew origin
         except OSError:
-            self.note.configure(
-                text="Browser unavailable. Open this address manually: " + url, fg="#FFCA9E"
-            )
+            self.note.configure(text="Browser unavailable. Open this address manually: " + url, fg=WARN)
 
     def copy(self):
         from tkinter import TclError
@@ -288,9 +309,9 @@ class Wizard:
             self.root.clipboard_clear()
             self.root.clipboard_append(self.snippet)
         except TclError:
-            self.note.configure(text="Clipboard busy. Try copying again.", fg="#FFCA9E")
+            self.note.configure(text="Clipboard busy. Try copying again.", fg=WARN)
             return
-        self.note.configure(text="Copied. No client settings changed.", fg=ICE)
+        self.note.configure(text="Copied. No client settings changed.", fg=ACCENT)
 
 
 def main():
