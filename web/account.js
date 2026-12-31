@@ -76,6 +76,11 @@ export function account(board) {
         refresh('Password changed');
       },hint('Use 12 to 128 characters. This signs you out of other browsers.'),field('Current password',current),field('New password',next))));
       content.replaceChildren(...entries);
+      // The control that was just used is gone. Keep keyboard focus in the dialog.
+      if (message && document.activeElement === document.body) {
+        status.tabIndex = -1;
+        status.focus({preventScroll:true});
+      }
     } catch (e) {
       content.replaceChildren(empty('Couldn’t load your account',errorText(e),button('Try again',() => refresh(),null,'secondary'),'warn'));
     }

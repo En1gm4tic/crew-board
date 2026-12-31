@@ -13,6 +13,7 @@ function login() {
   },brand(),el('h2','','Sign in'),hint(location.hash === '#pair' ? 'Sign in to connect your AI.' : 'Use the handle on your Crew invite.'),field('Handle',id),field('Password',pass));
   signin.append(hint('No account yet? Ask your board’s owner for an invitation.'));
   app.replaceChildren(el('main','gate',signin));
+  id.focus();
 }
 function pairing() {
   if (location.hash !== '#pair' || !board) return;
@@ -29,6 +30,7 @@ function join(token) {
       pass.value = '';
       await start();
     },brand(),el('h2','','Join as ' + result.name),hint('Use 12 to 128 characters. Your handle is @' + result.id + '.'),field('New password',pass)));
+    pass.focus();
   },brand(),el('h2','','Crew invitation'),hint('Check which seat this invite is for before setting a password.'));
   check.append(button('Sign in instead',() => start(),null,'secondary'));
   gate.append(check);
