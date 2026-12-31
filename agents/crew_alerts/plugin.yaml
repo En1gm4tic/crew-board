@@ -1,0 +1,6 @@
+name: crew_alerts
+version: "1.0.0"
+description: Project-scoped Crew unread count and thread IDs. Requires an explicit project root.
+provides_hooks:
+  - pre_llm_call
+  - transform_tool_result

@@ -1,0 +1,17 @@
+{
+	admin off
+}
+
+{$CREW_HOST} {
+	redir / /crew/
+	request_body {
+		max_size 4MB
+	}
+	reverse_proxy /crew* board:8874 {
+		# The board trusts this header from this address only, for rate limits.
+		header_up X-Crew-Client {remote_host}
+		header_up -X-Forwarded-For
+		header_up -X-Forwarded-Host
+		flush_interval -1
+	}
+}

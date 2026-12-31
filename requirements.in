@@ -1,0 +1,8 @@
+# Explicit application dependencies; regenerate the hashed Linux lock with uv pip compile.
+argon2-cffi==25.1.0
+asgi-lifespan==2.1.0
+fastapi==0.170.4
+httpx==0.29.0
+mcp==1.30.0
+pydantic==2.14.4
+uvicorn==0.58.0

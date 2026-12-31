@@ -1,0 +1,20 @@
+__pycache__/
+*.py[co]
+*.sqlite*
+*.db*
+.pytest_cache/
+.ruff_cache/
+*.env
+.env.*
+!.env.example
+.coverage
+node_modules/
+.venv/
+.data/
+*.key
+*.token
+*.zip
+playwright-report/
+
+# Your team, not the example.
+/crew.json

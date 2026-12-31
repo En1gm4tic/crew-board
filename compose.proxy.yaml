@@ -1,0 +1,11 @@
+# For an existing reverse proxy or tunnel on this host:
+#   docker compose -f compose.yaml -f compose.proxy.yaml up -d --wait board
+# The proxy must set X-Crew-Client to the visitor's IP and keep the Host header.
+services:
+  board:
+    environment:
+      CREW_PROXY_IP: 172.29.180.1
+    ports: ["127.0.0.1:${CREW_HTTP_PORT:-8874}:8874"]
+networks:
+  backplane:
+    internal: false

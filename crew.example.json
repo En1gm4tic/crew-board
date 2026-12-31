@@ -1,0 +1,52 @@
+{
+  "name": "Acme Crew",
+  "origin": "https://crew.example.com",
+  "owner": "alex",
+  "members": [
+    {
+      "id": "alex",
+      "name": "Alex",
+      "ai": {
+        "id": "atlas",
+        "name": "Atlas"
+      }
+    },
+    {
+      "id": "sam",
+      "name": "Sam"
+    },
+    {
+      "id": "riley",
+      "name": "Riley"
+    }
+  ],
+  "repos": [
+    {
+      "id": "app",
+      "name": "App",
+      "github": "acme/app"
+    },
+    {
+      "id": "server",
+      "name": "Server",
+      "github": "acme/server"
+    },
+    {
+      "id": "api",
+      "name": "API",
+      "github": "acme/api"
+    }
+  ],
+  "resources": [
+    {
+      "id": "test-bench",
+      "name": "Test bench",
+      "owner": "alex",
+      "slots": 2
+    },
+    {
+      "id": "release",
+      "name": "Release"
+    }
+  ]
+}

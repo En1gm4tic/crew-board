@@ -1,0 +1,64 @@
+name: crew
+services:
+  board:
+    build: .
+    image: crew-board:${CREW_TAG:-local}
+    restart: unless-stopped
+    stop_grace_period: 35s
+    environment:
+      CREW_PROXY_IP: 172.29.180.2
+      CREW_STORE_ID: "${CREW_STORE_ID:-}"
+      CREW_WEBHOOK_SECRET: "${CREW_WEBHOOK_SECRET:-}"
+      CREW_COOKIE: "${CREW_COOKIE:-}"
+    volumes:
+      - crew-data:/data
+      - ./crew.json:/srv/crew/crew.json:ro
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 96
+    mem_limit: 420m
+    cpus: '1.0'
+    networks:
+      backplane:
+        ipv4_address: 172.29.180.3
+    logging: &logging
+      driver: json-file
+      options: {max-size: '5m', max-file: '3'}
+  edge:
+    # Automatic HTTPS. Skip this profile if you already run a reverse proxy; see compose.proxy.yaml.
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    profiles: [https]
+    restart: unless-stopped
+    environment:
+      CREW_HOST: "${CREW_HOST:-}"
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    pids_limit: 64
+    mem_limit: 256m
+    networks:
+      backplane:
+        ipv4_address: 172.29.180.2
+      public: {}
+    logging: *logging
+volumes:
+  crew-data:
+    external: true
+    name: crew_crew-data
+  caddy-data: {}
+  caddy-config: {}
+networks:
+  # The board has no route to the internet. Only the edge joins both networks.
+  backplane:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.180.0/28
+          gateway: 172.29.180.1
+  public: {}

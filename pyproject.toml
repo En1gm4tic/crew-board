@@ -1,0 +1,20 @@
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 104
+target-version = "py312"
+
+
+[tool.ruff.lint]
+extend-select = ["S"]
+
+[tool.ruff.lint.isort]
+known-third-party = ["conftest"]
+
+# Isolated tests assert on simulated bind addresses and run the real executables.
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101", "S104", "S603"]
+"tests/test_admin.py" = ["S608"]  # fixed tuple of table names, never user input
+"ui-tests/**" = ["S101", "S603"]

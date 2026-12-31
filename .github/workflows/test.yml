@@ -1,0 +1,38 @@
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python -m pip install --require-hashes -r requirements.txt
+      - run: python -m pip install pytest pytest-asyncio httpx2 playwright ruff
+      - run: ruff check . && ruff format --check .
+      - run: |
+          export CREW_TEST_CHROME=$(command -v google-chrome)
+          for suite in tests agents/tests sync/tests ui-tests; do python -B -m pytest -q "$suite"; done
+      - run: shellcheck deploy/initialize.sh tools/compose_smoke.sh
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python -m pip install -r requirements.in pytest pytest-asyncio httpx2 playwright
+      - run: python -B -m pytest -q agents/tests
+      - run: python -B -m pytest -q sync/tests
+      - run: python -B -m pytest -q tests/test_distribution.py tests/test_team.py
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tools/compose_smoke.sh
+      - if: failure()
+        run: docker compose --profile https logs --no-color
