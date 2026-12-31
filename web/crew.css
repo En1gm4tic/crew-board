@@ -44,7 +44,7 @@ button {display:inline-flex; align-items:center; justify-content:center; gap:var
   font-weight:600; border:0; background:none; cursor:pointer; transition:background-color var(--fast),color var(--fast)}
 button:hover {background:var(--hover); color:var(--ink)}
 button:active {background:var(--press)}
-button:disabled {opacity:.5; cursor:not-allowed}
+button:disabled,[aria-disabled=true] {opacity:.5; cursor:not-allowed}
 .secondary {background:var(--raised); color:var(--text)}
 .primary {background:var(--accent); color:var(--on-accent); padding-inline:var(--s4)}
 .primary:hover {background:var(--accent-hover); color:var(--on-accent)}
@@ -162,7 +162,7 @@ code {padding:1px var(--s1); font-size:.875em; background:var(--raised); border-
 .meta {grid-column:2/4; display:flex; align-items:center; gap:var(--s1); font:var(--type-meta); color:var(--muted); padding-top:2px}
 .meta svg {width:14px; height:14px}
 .meta .status {font:inherit; margin-left:var(--s1)}
-.is-unread .subject {font-weight:600; color:var(--ink)}
+.is-unread .subject,.is-due .subject {font-weight:600; color:var(--ink)}
 .is-unread .excerpt {color:var(--soft)}
 .is-unread time {color:var(--accent)}
 .dot {position:absolute; top:24px; left:5px; width:6px; height:6px; border-radius:50%; background:var(--accent)}
@@ -265,13 +265,14 @@ article:hover .answer button,.answer button:focus-visible {opacity:1}
 .work-body {flex:1; padding:0 max(var(--s5),(100% - 920px)/2) var(--s7)}
 .group {padding-top:var(--s6)}
 .group>h2 {padding-bottom:var(--s3)}
-.group>h2 .total {margin-left:var(--s2)}
+.group>h2 .total {margin-left:var(--s1)}
 .card {display:grid; grid-template-columns:32px minmax(0,1fr) auto; gap:var(--s1) var(--s3); align-items:center; padding:var(--s4); background:var(--wash); border-radius:var(--radius)}
 .card+.card {margin-top:var(--s2)}
 .card>.avatar {align-self:start}
 .line {display:flex; align-items:flex-start; gap:var(--s3); padding:var(--s3) 0; border-top:1px solid var(--line)}
 .line>.mono {min-width:28px; padding-top:2px}
-.line>.compact,.line>.secondary {margin-block:-4px}
+.line>.row,.line>.secondary {margin-block:-4px}
+.line>.row:empty {display:none}
 .line .warn {margin-top:var(--s1)}
 .title {display:inline; min-height:0; padding:0; text-align:left; color:var(--ink); overflow-wrap:anywhere}
 .title:hover {background:none; color:var(--accent); text-decoration:underline; text-underline-offset:3px}
@@ -281,9 +282,6 @@ blockquote.request {padding:var(--s3); background:var(--base); border:1px solid 
 .resource {display:flex; align-items:center; gap:var(--s3); padding:var(--s2) 0}
 .resource:not(:first-of-type) {margin-top:var(--s4)}
 .resource h3 {font:600 var(--type-ui)}
-.slots {display:flex; gap:3px; flex:none; width:28px; flex-wrap:wrap}
-.slots i {width:8px; height:16px; border:1px solid var(--edge); border-radius:2px}
-.slots .used {background:var(--accent); border-color:var(--accent)}
 .pull {display:grid; grid-template-columns:minmax(0,1fr) minmax(0,300px) auto; gap:var(--s1) var(--s3)}
 .pull .warn {grid-column:1/-1}
 
@@ -396,7 +394,7 @@ summary::-webkit-details-marker {display:none}
   .outside {width:44px; height:44px}
   .nav-project .compact {width:44px}
   .title {min-height:28px}
-  .line>.compact,.line>.secondary {margin-block:-8px}
+  .line>.row,.line>.secondary {margin-block:-8px}
   .answer button {opacity:1; margin-block:-12px}
   .choice,.handle {min-height:48px}
   input,select,.field input,.field select {font-size:16px}
@@ -445,6 +443,12 @@ summary::-webkit-details-marker {display:none}
   .card>.row>*,.decide.due .row>* {flex:1}
   .decide .row {flex:1 1 100%}
   .decide .row>* {flex:1 0 auto}
+  /* The title gets the full width. The queue controls sit beside its status. */
+  .job {display:grid; grid-template-columns:28px minmax(0,1fr) auto; gap:0 var(--s3)}
+  .job>.grow {display:contents}
+  .job .title {grid-column:2/4}
+  .job .facts {grid-column:2; align-self:center}
+  .job>.row {margin-block:0 calc(var(--s2)*-1)}
   .pull {grid-template-columns:minmax(0,1fr) auto}
   .pull>.facts {grid-column:1/-1; grid-row:2}
 
@@ -463,9 +467,9 @@ summary::-webkit-details-marker {display:none}
 }
 
 @media (prefers-reduced-motion:reduce) {
-  *,*::before,*::after,::backdrop {animation-duration:1ms!important; animation-delay:0ms!important; transition:none!important}
+  *,*::before,*::after,::backdrop {animation-duration:1ms!important; transition:none!important}
 }
 @media (forced-colors:active) {
   [aria-current=true],[aria-pressed=true],[aria-selected=true] {outline:2px solid Highlight; outline-offset:-2px}
-  .dot,.slots .used {background:Highlight}
+  .dot {background:Highlight}
 }

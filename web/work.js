@@ -3,62 +3,79 @@ import {api, el, row, span, button, input, select, field, form, dialog, hint, em
 import {command} from './compose.js';
 import {finder} from './areas.js';
 
-const states = {proposed:['Needs approval','','decision'],ready:['Waiting','','clock'],running:['Running','live','play'],stalled:['Claim ran out','bad','clock'],
+const states = {proposed:['Waiting for approval','','decision'],ready:['Waiting','','clock'],running:['Running','live','play'],stalled:['Claim ran out','bad','clock'],
   blocked:['Blocked','bad','warn'],done:['Done','good','check'],failed:['Failed','bad','close'],declined:['Declined','','close'],cancelled:['Cancelled','','close']};
 const labels = {approve:'Approve',decline:'Decline',claim:'Start',renew:'Extend',done:'Done',fail:'Failed',block:'Blocked',
   release:'Put back',cancel:'Cancel job'};
-const noted = {decline:true,fail:true,block:true,done:false};
+const noted = ['decline','fail','block'];
 const until = s => {
   const minutes = Math.max(0,Math.round((s*1000 - Date.now())/60000));
   return minutes < 60 ? minutes + ' min left' : Math.round(minutes/60) + ' h left';
 };
-// Filled boxes are taken, empty ones are free. The words beside them say the same.
-function slots(r) {
-  const boxes = el('span','slots',...Array.from({length:Math.min(r.slots,6)},(_,i) => el('i',i < r.holds.length ? 'used' : '')));
-  boxes.setAttribute('aria-hidden','true');
-  return boxes;
+const free = r => !r.free ? 'In use' : r.slots === 1 ? 'Free' : `${r.free} of ${r.slots} free`;
+
+// Name a row, so focus can return to it after the page updates.
+function keyed(key, tag, cls, ...parts) {
+  const node = el(tag,cls,...parts);
+  node.dataset.key = key;
+  return node;
 }
 
 // Refuse a second click while the first is on its way, and show the reason if it fails.
+// The button stays focusable, so a keyboard keeps its place when the page updates.
 function act(label, fn, cls = 'secondary', glyph = null, compact = false) {
   const b = button(label,async () => {
-    b.disabled = true;
+    if (b.hasAttribute('aria-disabled')) return;
+    b.setAttribute('aria-disabled','true');
     try { await fn(); }
     catch (e) { dialog('Couldn’t do that',hint(errorText(e))); }
-    finally { b.disabled = false; }
+    finally { b.removeAttribute('aria-disabled'); }
   },glyph,cls,compact);
   return b;
 }
-function withNote(title, detail, required, send) {
+function withNote(board, title, detail, required, send) {
   const text = input(required ? 'Reason' : 'Note','textarea',{required,maxLength:4000,rows:3});
   const d = dialog(title,form(title,async () => {
     await send(text.value.trim());
+    // Close first, so focus is back on the page before the page changes.
     d.close();
+    await board.reload();
   },detail && hint(detail),field(required ? 'Reason' : 'Note (optional)',text)));
   text.focus();
 }
-async function jobAction(board, job, action, note = '') {
-  await api(`jobs/${job.id}/action`,{action,version:job.version,note});
-  await board.reload();
-}
+const jobAction = (job, action, note = '') => api(`jobs/${job.id}/action`,{action,version:job.version,note});
+// What each note is for. The button repeats the heading, never the job's title.
+const asks = {
+  decline:(board,job) => ['Decline job',`“${job.title}” leaves the queue. ${board.label(job.creator)} sees your reason.`],
+  fail:(board,job) => ['Mark as failed',`“${job.title}” ends here. Say what went wrong.`],
+  block:(board,job) => ['Mark as blocked',`“${job.title}” stays in the queue. Say what it needs.`],
+  done:(board,job) => ['Finish job',`“${job.title}” is done.`],
+  cancel:(board,job) => ['Cancel job',`“${job.title}” leaves the queue. Its thread stays.`],
+};
 export function jobButtons(board, job) {
   return job.can.filter(a => labels[a] && !(a === 'claim' && job.waiting_for.length)).map(a => {
-    const run = note => jobAction(board,job,a,note);
-    if (a === 'cancel') return act(labels[a],async () => withNote('Cancel job','The job leaves the queue. Its thread stays.',false,run));
-    if (a in noted) return act(labels[a],async () => withNote(labels[a] === 'Done' ? 'Finish job' : labels[a] + ': ' + job.title,'',noted[a],run),a === 'done' ? 'primary' : 'secondary');
-    return act(labels[a],() => run(),a === 'approve' ? 'primary' : 'secondary');
+    if (a in asks) return act(labels[a],async () => withNote(board,...asks[a](board,job),noted.includes(a),note => jobAction(job,a,note)),a === 'done' ? 'primary' : 'secondary');
+    return act(labels[a],() => jobAction(job,a).then(() => board.reload()),a === 'approve' ? 'primary' : 'secondary');
   });
 }
 export function askButtons(board, ask) {
   if (!ask.can_decide) return [];
-  const send = decision => note => api(`asks/${ask.id}/decide`,{decision,note}).then(() => board.reload());
-  return [act('Approve',() => send('approve')(''),'primary'),
-    act('Decline',async () => withNote('Decline request','Your answer goes to ' + board.label(ask.requester) + '.',false,send('decline')))];
+  const send = decision => note => api(`asks/${ask.id}/decide`,{decision,note});
+  return [act('Approve',() => send('approve')('').then(() => board.reload()),'primary'),
+    act('Decline',async () => withNote(board,'Decline request','Your answer goes to ' + board.label(ask.requester) + '.',false,send('decline')))];
 }
-const jobPlace = (board, job) => job.resource && span(board.data.resources?.find(r => r.id === job.resource)?.name || job.resource);
+const resource = (board, job) => board.data.resources?.find(r => r.id === job.resource);
+const jobPlace = (board, job) => job.resource && (resource(board,job)?.name || job.resource);
+// The team owner can approve for anyone, but only the resource's own person is being asked.
+export const mustApprove = (board, job) => job.can.includes('approve') && resource(board,job)?.owner === board.data.me.id;
 export function jobFacts(board, job, place = true) {
-  const facts = [status(...states[job.state])];
-  if (place && job.resource) facts.push(jobPlace(board,job));
+  const due = mustApprove(board,job);
+  const [word,...look] = states[job.state];
+  const owner = job.state === 'proposed' && resource(board,job)?.owner;
+  // In the queue, a job this person must approve is the same item as the request above it.
+  const facts = [due && place ? el('strong','','Needs your decision') :
+    status(due ? 'Waiting for your decision above' : owner ? `Waiting for ${board.label(owner)} to approve` : word,...look)];
+  if (place && job.resource) facts.push(span(jobPlace(board,job)));
   if (job.worker) facts.push(span(board.label(job.worker) + (job.state === 'running' ? ' · ' + until(job.until) : '')));
   else if (job.assignee) facts.push(span('For ' + board.label(job.assignee)));
   if (job.waiting_for.length) facts.push(span('After ' + job.waiting_for.map(i => '#' + i).join(', ')));
@@ -91,25 +108,28 @@ export class Work {
   }
   open(thread) { this.board.open(thread); }
   title(item) { return button(item.title,() => this.open(item.thread),null,'title'); }
-  section(title, count, ...rows) { return el('section','group',el('h2','',title,count ? span(count,'total') : null),...rows); }
+  section(title, count, ...rows) { return el('section','group',el('h2','',title,count ? ' ' : null,count ? span(count,'total') : null),...rows); }
   // One request, who made it and the two answers. The person who asked comes first.
   card(item, from, facts, buttons) {
     const {board} = this;
-    return el('article','card',avatar(board.who(from)),
+    return keyed('thread-' + item.thread,'article','card',avatar(board.who(from)),
       el('div','grow',this.title(item),el('div','facts',el('span','',board.label(from) + ' asked ',ago(item.created_at)),facts),el('p','request',item.body)),
       row(...buttons));
   }
   render(work, prs) {
     const {board} = this;
     const me = board.data.me.id;
-    const approvals = work.jobs.filter(j => j.can.includes('approve'));
+    const approvals = work.jobs.filter(j => mustApprove(board,j));
+    const covering = work.jobs.filter(j => j.can.includes('approve') && !approvals.includes(j));
     const mine = work.asks.filter(a => a.can_decide);
     const others = work.asks.filter(a => !a.can_decide);
     const decisions = [
       ...mine.map(a => this.card(a,a.requester,null,askButtons(board,a))),
-      ...approvals.map(j => this.card(j,j.creator,jobPlace(board,j),jobButtons(board,j).slice(0,2)))];
+      ...approvals.map(j => this.card(j,j.creator,j.resource && span('Job for ' + jobPlace(board,j)),jobButtons(board,j).slice(0,2)))];
     const sections = [this.section('Needs your decision',decisions.length,...(decisions.length ? decisions : [hint('Nothing is waiting for you.')]))];
-    if (others.length) sections.push(this.section('Waiting for others',others.length,...others.map(a => el('article','line',avatar(board.who(a.requester)),el('div','grow',this.title(a),askFacts(board,a))))));
+    if (others.length + covering.length) sections.push(this.section('Waiting for others',others.length + covering.length,
+      ...others.map(a => el('article','line',avatar(board.who(a.requester)),el('div','grow',this.title(a),askFacts(board,a)))),
+      ...covering.map(j => keyed('thread-' + j.thread,'article','line',avatar(board.who(j.creator)),el('div','grow',this.title(j),jobFacts(board,j)),row(...jobButtons(board,j).slice(0,2))))));
 
     const queue = [];
     for (const r of work.resources) {
@@ -118,15 +138,16 @@ export class Work {
       const allowed = !r.owner || r.owner === me || board.data.me.admin;
       if (own) controls.push(act('Release',async () => { await api(`locks/${own.id}/release`,{}); await board.reload(); }));
       else if (allowed && r.free) controls.push(act('Reserve',async () => this.reserve(r)));
+      for (const b of controls) b.title = own ? `End ${board.label(own.actor)}’s reservation of ${r.name}` : 'Reserve ' + r.name;
       const used = r.holds.filter(h => !h.job).map(h => `${board.label(h.actor)}${h.note ? ': ' + h.note : ''} · ${until(h.until)}`);
       const jobs = work.jobs.filter(j => j.resource === r.id);
-      queue.push(el('div','resource',slots(r),el('div','grow',el('h3','',r.name),
-        hint([r.free ? `${r.free} of ${r.slots} free` : 'In use',r.owner && 'Owned by ' + board.label(r.owner)].filter(Boolean).join(' · ')),
+      queue.push(keyed('resource-' + r.id,'div','resource',el('div','grow',el('h3','',r.name),
+        hint([free(r),r.owner && 'Owned by ' + board.label(r.owner)].filter(Boolean).join(' · ')),
         ...used.map(t => hint(t))),...controls));
-      queue.push(...jobs.map(j => this.job(j)));
+      queue.push(...this.queue(jobs));
     }
     const loose = work.jobs.filter(j => !work.resources.some(r => r.id === j.resource));
-    if (loose.length) queue.push(work.resources.length ? el('div','resource',el('h3','','Anywhere')) : null,...loose.map(j => this.job(j)));
+    if (loose.length) queue.push(work.resources.length ? el('div','resource',el('h3','','Anywhere')) : null,...this.queue(loose));
     if (!work.jobs.length) queue.push(hint('No jobs waiting. Add one to ask a person, an AI or a shared machine to do something in turn.'));
     sections.push(this.section('Jobs',work.jobs.length,...queue.filter(Boolean)));
 
@@ -136,7 +157,7 @@ export class Work {
       const end = (w.actor === me || w.actor === board.agent.id || board.data.me.admin) &&
         act('End',async () => { await api(`working/${w.id}/stop`,{}); await board.reload(); });
       if (end) end.title = `End ${board.label(w.actor)}’s work on ${w.branch}`;
-      return el('article','line',avatar(board.who(w.actor)),el('div','grow',
+      return keyed('working-' + w.id,'article','line',avatar(board.who(w.actor)),el('div','grow',
         el('div','facts',el('strong','',board.label(w.actor)),span(`${this.repo(w.repo)} / ${w.branch}`,'mono'),span(until(w.until))),
         w.note && hint(w.note),
         w.paths.length ? span(w.paths.slice(0,6).join('  ') + (w.paths.length > 6 ? '  +' + (w.paths.length-6) : ''),'mono') : hint('No files listed'),
@@ -150,15 +171,21 @@ export class Work {
     return sections;
   }
   repo(id) { return this.board.data.repos.find(r => r.id === id)?.name || id; }
-  job(j) {
+  // Only offer a move that changes the order. A blocked job is out of line until someone frees it.
+  queue(jobs) {
+    const line = jobs.filter(j => j.state !== 'blocked');
+    return jobs.map(j => this.job(j,j !== line[0],j !== line.at(-1)));
+  }
+  job(j, up, down) {
     const move = way => {
-      const b = act(way === 'up' ? 'Move up' : 'Move down',() => jobAction(this.board,j,way),'',way,true);
+      const b = act(way === 'up' ? 'Move up' : 'Move down',() => jobAction(j,way).then(() => this.board.reload()),'',way,true);
       b.title = `${b.title}: ${j.title}`;
       return b;
     };
     // Its place in the queue is already the heading above it.
-    return el('article','line',span('#' + j.id,'mono'),el('div','grow',this.title(j),jobFacts(this.board,j,false)),
-      j.can.includes('up') && move('up'),j.can.includes('down') && move('down'),j.can.includes('claim') && !j.waiting_for.length && jobButtons(this.board,{...j,can:['claim']})[0]);
+    return keyed('job-' + j.id,'article','line job',span('#' + j.id,'mono'),el('div','grow',this.title(j),jobFacts(this.board,j,false)),
+      row(up && j.can.includes('up') && move('up'),down && j.can.includes('down') && move('down'),
+        j.can.includes('claim') && !j.waiting_for.length && jobButtons(this.board,{...j,can:['claim']})[0]));
   }
   pull(p) {
     const checks = {pass:['Checks pass','good','check'],fail:['Checks fail','bad','close'],pending:['Checks running','live','play']}[p.checks];
@@ -187,6 +214,7 @@ export class Work {
       d.close();
       await this.board.reload();
     },hint('Others see that it’s in use. The reservation ends by itself.'),field('Minutes',minutes),field('What for (optional)',note)));
+    minutes.focus();
   }
   newJob() {
     const {board} = this;

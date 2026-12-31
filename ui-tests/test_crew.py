@@ -76,6 +76,120 @@ def test_decisions_lead_the_inbox(site):
     expect(p.get_by_role("heading", name="Needs your decision", exact=True)).to_have_count(0)
 
 
+def test_a_read_request_keeps_its_place_without_a_dot(site):
+    p = site.page
+    ask = {
+        "id": 3,
+        "thread": 1,
+        "title": site.rows[0]["title"],
+        "body": "Which copy?",
+        "requester": "atlas",
+        "created_at": site.now - 60,
+        "can_decide": True,
+    }
+    site.data["waiting"] = 1
+    site.handlers["work"] = lambda r, a: r.fulfill(json={"asks": [ask], "jobs": []})
+    site.rows[0]["unread"] = True
+    site.open()
+    row = p.locator('.preview[data-id="1"]')
+    expect(row.locator(".dot")).to_have_count(1)
+    site.handlers["threads/1/read"] = lambda r, a: (
+        site.rows[0].update(unread=False),
+        r.fulfill(json={"ok": True}),
+    )
+    site.button("Mark read").click()
+    # The dots always add up to the unread count. The request waits until it is answered.
+    expect(row.locator(".dot")).to_have_count(0)
+    expect(row).to_contain_text("Atlas asks: Which copy?")
+
+
+def work_page(site, jobs):
+    return {
+        "resources": [
+            {
+                "id": "test-bench",
+                "name": "Test bench",
+                "owner": "alex",
+                "slots": 2,
+                "free": 1,
+                "holds": [],
+                "next": None,
+            }
+        ],
+        "jobs": jobs,
+        "recent": [],
+        "asks": [],
+        "working": [],
+    }
+
+
+def test_work_keeps_keyboard_focus_and_one_item_per_request(site):
+    p = site.page
+
+    def job(id, state, *can):
+        return {
+            "id": id,
+            "thread": id,
+            "title": f"Job {id}",
+            "body": "Body",
+            "resource": "test-bench",
+            "state": state,
+            "creator": "sam-ai",
+            "assignee": None,
+            "worker": None,
+            "until": None,
+            "version": 1,
+            "waiting_for": [],
+            "created_at": site.now,
+            "updated_at": site.now,
+            "can": list(can),
+        }
+
+    first = job(1, "proposed", "approve", "decline", "up", "down")
+    second = job(2, "proposed", "approve", "decline", "up", "down")
+    # The team owner may approve for somebody else, but nobody is waiting for her.
+    theirs = {**job(3, "proposed", "approve", "decline", "up", "down"), "resource": "press"}
+    site.data["resources"] = [
+        {"id": "test-bench", "name": "Test bench", "owner": "alex", "slots": 2},
+        {"id": "press", "name": "Press", "owner": "riley", "slots": 1},
+    ]
+    site.data["waiting"] = 2
+    jobs = [first, second, theirs]
+    site.handlers["work"] = lambda r, a: r.fulfill(json=work_page(site, jobs))
+    site.handlers["prs"] = lambda r, a: r.fulfill(json={"items": []})
+
+    def approve(route, args):
+        jobs.remove(first)
+        route.fulfill(json=first)
+
+    site.handlers["jobs/1/action"] = approve
+    site.open("#work")
+    expect(p.locator(".card")).to_have_count(2)
+    expect(p.locator(".job").first).to_contain_text("Waiting for your decision above")
+    expect(p.locator(".job").last).to_contain_text("Waiting for Riley to approve")
+    expect(p.get_by_role("heading", name="Waiting for others 1")).to_be_visible()
+    # A move that would change nothing is not offered.
+    expect(p.locator(".job").first.get_by_role("button", name="Move up")).to_have_count(0)
+    expect(p.locator(".job").first.get_by_role("button", name="Move down")).to_have_count(1)
+    p.locator(".card").first.get_by_role("button", name="Approve").focus()
+    p.keyboard.press("Enter")
+    expect(p.locator(".card")).to_have_count(1)
+    # Focus leaves with the answered request. A second Enter must not approve the next one.
+    expect(p.get_by_role("heading", name="Needs your decision")).to_be_focused()
+    p.keyboard.press("Enter")
+    assert [k for k, _ in site.calls if k.endswith("/action")] == ["jobs/1/action"]
+
+
+def test_a_lost_connection_shows_at_once(site):
+    site.open()
+    p = site.page
+    expect(p.get_by_role("article")).to_have_count(4)
+    p.evaluate("dispatchEvent(new Event('offline'))")
+    expect(p.locator(".connection")).to_have_text("Updates paused. Reconnecting…")
+    with p.expect_request("**/api/changes?*wait=0"):
+        p.evaluate("dispatchEvent(new Event('online'))")
+
+
 def test_a_slow_list_does_not_undo_navigation(site):
     p = site.page
     p.set_viewport_size({"width": 390, "height": 844})

@@ -5,7 +5,7 @@ import {teammates} from './team.js';
 import {connect} from './connect.js';
 import {Conversation} from './conversation.js';
 import {compose,allKinds as kinds} from './compose.js';
-import {Work} from './work.js';
+import {Work, mustApprove} from './work.js';
 import {finder} from './areas.js';
 const views = {inbox:'My inbox',ai:'Agent inbox',all:'All threads',mine:'My threads',following:'Following',pinned:'Pinned',answers:'Answers'};
 const groups = [['inbox','work','ai'],['all','mine','following','pinned','answers']];
@@ -92,8 +92,10 @@ export class Board {
   // After an action here. Other browsers follow through the change feed.
   async reload() {
     const revision = this.data.revision;
-    await Promise.all([this.refreshData(),this.atWork ? this.work.refresh() : this.reloadThread()]);
-    if (this.data.revision !== revision) await this.refreshList(true);
+    try {
+      await Promise.all([this.refreshData(),this.atWork ? this.work.refresh() : this.reloadThread()]);
+      if (this.data.revision !== revision) await this.refreshList(true);
+    } catch { /* The action worked. The change feed brings the rest, or says it is offline. */ }
   }
   async refreshData() {
     const data = await api('bootstrap',null,this.stop.signal);
@@ -109,6 +111,8 @@ export class Board {
       else if (!location.hash) this.back();
     };
     addEventListener('popstate',route,{signal:this.stop.signal});
+    // A lost connection can leave the open request hanging. Say so now, not when it times out.
+    addEventListener('offline',() => this.feed?.abort(),{signal:this.stop.signal});
     // Go straight to a linked place. Waiting for the list would pull back anyone who had moved on.
     const start = linked() ? this.open(linked(),false) : location.hash === '#work' && this.showWork(false);
     await Promise.all([this.refreshList(),start]);
@@ -123,7 +127,9 @@ export class Board {
     let retry = 1000;
     while (!signal.aborted) {
       try {
-        const result = await api(`changes?since=${this.data.revision}&wait=20`,null,AbortSignal.any([signal,AbortSignal.timeout(35000)]));
+        this.feed = new AbortController();
+        // After a failure, ask for an answer at once so the notice clears as soon as Crew is back.
+        const result = await api(`changes?since=${this.data.revision}&wait=${retry > 1000 ? 0 : 20}`,null,AbortSignal.any([signal,this.feed.signal,AbortSignal.timeout(35000)]));
         if (result.changed) {
           const data = await api('bootstrap',null,signal);
           if (data.me.id !== this.data.me.id) {
@@ -144,7 +150,10 @@ export class Board {
       } catch (e) {
         if (signal.aborted) return;
         this.connection.textContent = 'Updates paused. Reconnecting…';
-        await new Promise(resolve => setTimeout(resolve,Math.max(retry,(e.retry || 0)*1000)));
+        await new Promise(resolve => {
+          setTimeout(resolve,Math.max(retry,(e.retry || 0)*1000));
+          if (!e.retry) addEventListener('online',resolve,{once:true,signal});
+        });
         retry = Math.min(retry*2,30000);
       }
     }
@@ -209,6 +218,7 @@ export class Board {
       d.close();
       this.change({status:status.value,kind:kind.value});
     })));
+    status.focus();
   }
   change(values, reset = false) {
     clearTimeout(this.searchTimer);
@@ -229,13 +239,27 @@ export class Board {
   }
   updatePane(pane,items) {
     const current = pane.contains(document.activeElement) ? document.activeElement : null;
+    const key = current?.closest('[data-key]')?.dataset.key;
     const top = pane.scrollTop;
     const index = current ? [...pane.querySelectorAll('button')].indexOf(current) : -1;
     pane.replaceChildren(...items);
     pane.scrollTop = top;
+    const heading = () => {
+      const h = pane.querySelector('h2');
+      if (h) h.tabIndex = -1;
+      return h;
+    };
+    if (current?.tagName === 'H2') heading()?.focus({preventScroll:true});
     if (index !== -1) {
       const buttons = [...pane.querySelectorAll('button')];
-      const next = current.dataset.id ? buttons.find(b => b.dataset.id === current.dataset.id) : buttons[index];
+      let next = buttons[index];
+      if (current.dataset.id) next = buttons.find(b => b.dataset.id === current.dataset.id);
+      else if (key) {
+        // Never land on a different row's button: pressing Enter twice must not approve the next request.
+        next = [...pane.querySelectorAll('[data-key]')].find(e => e.dataset.key === key);
+        const options = [...(next?.querySelectorAll('button') || [])];
+        next = options.find(b => b.textContent === current.textContent && b.title === current.title) || options[0] || heading();
+      }
       next?.focus({preventScroll:true});
     }
   }
@@ -246,7 +270,7 @@ export class Board {
     try {
       const {asks,jobs} = await api('work',null,signal);
       return [...asks.filter(a => a.can_decide).map(a => ({...a,from:a.requester})),
-        ...jobs.filter(j => j.can.includes('approve')).map(j => ({...j,from:j.creator}))];
+        ...jobs.filter(j => mustApprove(this,j)).map(j => ({...j,from:j.creator}))];
     } catch { return []; }
   }
   async refreshList(background = false) {
@@ -262,10 +286,11 @@ export class Board {
       const rest = result.items.filter(t => !due.some(d => d.thread === t.id));
       this.items = [...due.map(d => ({id:d.thread,title:d.title})),...rest];
       this.total.textContent = result.total;
+      this.total.title = result.total === 1 ? '1 thread' : result.total + ' threads';
       const entries = rest.map(t => this.preview(t));
       if (due.length) {
         if (rest.length) entries.unshift(el('h2','rest','Threads'));
-        entries.unshift(el('h2','','Needs your decision'),...due.map(d => this.request(d)));
+        entries.unshift(el('h2','','Needs your decision'),...due.map(d => this.request(d,result.items.find(t => t.id === d.thread))));
       }
       const {limit,offset,view,area,q,unread,kind,status} = this.query;
       if (offset || result.total > limit) {
@@ -305,11 +330,17 @@ export class Board {
     b.title = `${kinds[t.kind]} · ${t.status}${unread ? ' · unread' : ''} · ${t.title}`;
     return b;
   }
-  request(d) {
+  // The dot still means unread, so the dots and the unread count agree. A request can be read and undecided.
+  request(d, t) {
     const who = this.who(d.from);
-    const b = this.entry(d.thread,avatar(who),span(d.title,'subject'),time(d.created_at,true),span(who.name + ' asks: ' + d.body,'clip excerpt'));
-    b.classList.add('is-unread');
-    b.title = 'Needs your decision · ' + d.title;
+    const b = this.entry(d.thread,avatar(who),span(d.title,'subject'),time(d.created_at,true),span(who.name + ' asks: ' + d.body,'clip excerpt'),
+      t && el('span','meta',icon(t.kind),span(this.name(t.area_ids[0]),'clip')));
+    b.classList.add('is-due');
+    if (t?.unread) {
+      b.classList.add('is-unread');
+      b.append(span('','dot'));
+    }
+    b.title = `Needs your decision${t?.unread ? ' · unread' : ''} · ${d.title}`;
     return b;
   }
   entry(id, ...parts) {

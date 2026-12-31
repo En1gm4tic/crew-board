@@ -2,7 +2,7 @@ import {api, el, row, span, avatar, icon, time, small, empty, button, dialog,
   primary, hint, errorText, link, status, aiTag} from './ui.js';
 import {messageBody} from './mentions.js';
 import {replyBox, allKinds as kinds} from './compose.js';
-import {askButtons, askFacts, githubFacts, jobButtons, jobFacts, toGitHub} from './work.js';
+import {askButtons, askFacts, githubFacts, jobButtons, jobFacts, mustApprove, toGitHub} from './work.js';
 
 const canManage = (board, actor) => board.data.me.admin || board.who(actor)?.owner === board.data.me.id || actor === board.data.me.id;
 
@@ -204,7 +204,7 @@ export class Conversation {
       },remaining+50);
     }
     if (t.ask) summary.push(el('div','decide' + (t.ask.can_decide ? ' due' : ''),askFacts(board,t.ask),row(...askButtons(board,t.ask))));
-    if (t.job) summary.push(el('div','decide' + (t.job.can.includes('approve') ? ' due' : ''),jobFacts(board,t.job),row(...jobButtons(board,t.job))));
+    if (t.job) summary.push(el('div','decide' + (mustApprove(board,t.job) ? ' due' : ''),jobFacts(board,t.job),row(...jobButtons(board,t.job))));
     summary.push(...githubFacts(board,t));
     if (t.status === 'resolved') summary.push(hint('This thread is resolved. A reply won’t reopen it.'));
     const shortcuts = [];
